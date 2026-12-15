@@ -112,9 +112,10 @@ function body(req, limit) {
   });
 }
 const fails = new Map();
-function throttled(key) { const f = fails.get(key); return f && f.n >= 5 && f.until > Date.now(); }
-function fail(key) { const f = fails.get(key) || { n: 0, until: 0 }; f.n++; if (f.n >= 5) f.until = Date.now() + 15 * 60e3; fails.set(key, f); }
-const ipOf = req => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+function throttled(key, max = 5) { const f = fails.get(key); return !!f && f.n >= max && f.until > Date.now(); }
+function fail(key, max = 5) { const now = Date.now(); let f = fails.get(key); if (!f || (f.until && f.until <= now) || (!f.until && now - f.t0 >= 15 * 60e3)) f = { n: 0, until: 0, t0: now }; f.n++; if (f.n >= max) f.until = now + 15 * 60e3; fails.set(key, f); if (fails.size > 5000) for (const [k, v] of fails) if ((v.until || v.t0 + 15 * 60e3) <= now) fails.delete(k); }
+const HOPS = Math.max(1, +process.env.TRUST_PROXY_HOPS || 1);
+const ipOf = req => { const x = String(req.headers['x-forwarded-for'] || '').split(',').map(v => v.trim()).filter(Boolean); return x.length ? x[Math.max(0, x.length - HOPS)] : (req.socket.remoteAddress || ''); };
 const idOk = s => typeof s === 'string' && /^[A-Za-z0-9_\-]{1,80}$/.test(s);
 
 /* ---------- static files ---------- */
@@ -154,6 +155,7 @@ setInterval(() => q.purgeSess.run(Date.now()), 3600e3).unref();
    ===================================================================== */
 const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
+const AI_TIMEOUT = +process.env.AI_TIMEOUT_MS || 150000;
 const AI_URL = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com') + '/v1/messages';
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
@@ -260,20 +262,23 @@ Call save_assessment once with the result.`;
 async function askClaude(content) {
   /* This model does not accept a forced tool choice, so ask for the tool and retry once if it answers in plain text. */
   let messages = [{ role: 'user', content }];
+  const deadline = Date.now() + AI_TIMEOUT;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const left = deadline - Date.now(); if (left < 5000) break;
     const r = await fetch(AI_URL, {
-      method: 'POST', signal: AbortSignal.timeout(170000),
+      method: 'POST', signal: AbortSignal.timeout(left),
       headers: { 'content-type': 'application/json', 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model: AI_MODEL, max_tokens: 12000, system: GEN_SYSTEM, tools: [GEN_TOOL], tool_choice: { type: 'auto' }, messages })
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { console.error('AI error', r.status, JSON.stringify(j).slice(0, 400)); throw Object.assign(new Error(r.status === 401 ? 'The AI key is not accepted. Ask the Head of Department to check it.' : r.status === 429 ? 'The AI service is busy or the spending limit has been reached. Try again in a minute.' : 'The AI service could not make the questions just now. Try again.'), { plain: true }); }
     const t = (j.content || []).find(c => c.type === 'tool_use' && c.name === 'save_assessment');
+    if (t && typeof t.input === 'string') { try { t.input = JSON.parse(t.input); } catch (e) {} }
     if (t && t.input && t.input.themes) return t.input;
     console.error('AI gave no tool call', j.stop_reason);
     messages = messages.concat([{ role: 'assistant', content: j.content && j.content.length ? j.content : [{ type: 'text', text: '...' }] }, { role: 'user', content: 'Now call save_assessment with the four themes and twenty questions.' }]);
   }
-  throw Object.assign(new Error('The AI did not return questions. Try again.'), { plain: true });
+  throw Object.assign(new Error(Date.now() >= deadline - 5000 ? 'The AI took too long. Try again, or use a shorter scheme of work.' : 'The AI did not return questions. Try again.'), { plain: true });
 }
 function cleanGen(inp, meta) {
   const th = inp && inp.themes; if (!Array.isArray(th) || th.length !== 4) throw Object.assign(new Error('The AI returned the wrong number of themes. Try again.'), { plain: true });
@@ -337,9 +342,9 @@ function scoreItem(x, ans) {
   return n != null && Math.abs(n - x.n) <= Math.max(1e-9, Math.abs(x.n) * tol) ? 1 : 0;
 }
 const nameKey = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
-const sitFails = new Map();
-const sitLocked = ip => { const f = sitFails.get(ip); return f && f.n >= 40 && f.until > Date.now(); };
-const sitFail = ip => { const f = sitFails.get(ip) || { n: 0, until: 0 }; if (f.until && f.until < Date.now()) { f.n = 0; f.until = 0; } f.n++; if (f.n >= 40) f.until = Date.now() + 15 * 60e3; sitFails.set(ip, f); };
+const sitFails = new Map(), SIT_MAX = 60, WIN = 15 * 60e3; /* wrong codes allowed per network in any 15 minutes */
+const sitLocked = ip => { const f = sitFails.get(ip); return !!f && f.n >= SIT_MAX && Date.now() - f.t0 < WIN; };
+const sitFail = ip => { const now = Date.now(); let f = sitFails.get(ip); if (!f || now - f.t0 >= WIN) f = { n: 0, t0: now }; f.n++; sitFails.set(ip, f); if (sitFails.size > 5000) for (const [k, v] of sitFails) if (now - v.t0 >= WIN) sitFails.delete(k); };
 const completeFor = (m, def) => !!m && def.parts.every((p, pi) => { const a = m[p.c || LETTERS[pi]]; return Array.isArray(a) && a.length === p.qs.length && a.every(v => v === 0 || v === 1); });
 
 /* ---------- routes ---------- */
@@ -388,9 +393,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (parts[0] === 'register' && req.method === 'POST') {
       const b = await body(req), email = String(b.email || '').trim().toLowerCase(), key = ipOf(req) + '|reg';
-      if (throttled(key)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes.' });
+      if (throttled(key, 15)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes.' });
       if (!validEmail(email) || !validPw(b.password)) return send(res, 400, { error: 'Enter your work email and a password of at least 10 characters.' });
-      if (!isListed(email)) { fail(key); return send(res, 403, { error: 'That email has not been added by your Head of Department yet.' }); }
+      if (!isListed(email)) { fail(key, 15); return send(res, 403, { error: 'That email has not been added by your Head of Department yet.' }); }
       if (q.userByEmail.get(email)) return send(res, 409, { error: 'That email already has an account. Use Sign in.' });
       const id = 'u_' + crypto.randomBytes(8).toString('hex'), salt = newSalt();
       q.addUser.run(id, email, String(b.name || '').slice(0, 100), 0, salt, hashPw(b.password, salt), Date.now());
@@ -415,8 +420,9 @@ const server = http.createServer(async (req, res) => {
         if (name.length < 2) return send(res, 400, { error: 'Please enter your full name.' });
         const ph = hit.s.ph === 'end' ? 'end' : 'start', area = g.area || '';
         const marksAll = q.listDocs.all('marks').map(r => ({ id: r.id, d: JSON.parse(r.data) })).filter(r => r.d.groupId === hit.gid);
-        const k = nameKey(name); let mine = marksAll.find(r => nameKey(r.d.name) === k);
-        if (!mine && marksAll.length) return send(res, 404, { error: 'We could not find that name on your class list. Check the spelling, or ask your tutor.' });
+        const k = nameKey(name), roster = marksAll.filter(r => !r.id.startsWith('w_'));
+        let mine = roster.find(r => nameKey(r.d.name) === k) || marksAll.find(r => nameKey(r.d.name) === k);
+        if (!mine && roster.length) return send(res, 404, { error: 'We could not find that name on your class list. Check the spelling, or ask your tutor.' });
         if (mine && completeFor(mine.d[ph], def)) return send(res, 409, { error: 'Answers for this name are already in. If you need to sit it again, ask your tutor.' });
         const ans = {}, rec = { at: Date.now(), auto: true }, got = [];
         def.parts.forEach((p, pi) => {
@@ -424,7 +430,7 @@ const server = http.createServer(async (req, res) => {
           ans[c] = p.qs.map((x, i) => { const v = String(a[i] == null ? '' : a[i]).slice(0, 40).trim(); return x.ty === 'mc' ? (/^[a-f]$/.test(v) ? v : '') : v; });
           rec[c] = p.qs.map((x, i) => scoreItem(x, ans[c][i])); got.push({ l: p.l || ('Part ' + c), got: rec[c].reduce((m, v) => m + v, 0), n: p.qs.length });
         });
-        const id = mine ? mine.id : 'r_' + crypto.randomBytes(8).toString('hex'), nm = mine ? mine.d.name : name;
+        const id = mine ? mine.id : 'w_' + crypto.randomBytes(8).toString('hex'), nm = mine ? mine.d.name : name;
         const rr = getJ('responses', id) || {}, rd = merge(rr, { name: nm, groupId: hit.gid, area, [ph]: { at: Date.now(), answers: ans, online: true } });
         const mm = merge(mine ? mine.d : {}, { name: nm, groupId: hit.gid, area, [ph]: rec });
         db.exec('BEGIN'); try { q.putDoc.run('responses', id, JSON.stringify(rd), Date.now()); q.putDoc.run('marks', id, JSON.stringify(mm), Date.now()); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -482,7 +488,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, def: draft });
       } catch (e) {
         if (e.plain) return send(res, 400, { error: e.message });
-        console.error('gen failed', e.message); return send(res, 502, { error: 'Something went wrong making the questions. Try again.' });
+        console.error('gen failed', e.name, e.message); return send(res, 504, { error: /Timeout|Abort/i.test(e.name || '') || /timed? ?out|aborted/i.test(e.message || '') ? 'The AI took too long. Try again, or use a shorter scheme of work.' : 'Something went wrong making the questions. Try again.' });
       }
     }
 
