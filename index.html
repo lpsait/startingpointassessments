@@ -36704,12 +36704,14 @@ async function apiPost(p,b){const r=await fetch('/api/'+p,{method:'POST',headers
 async function openGen(){
  const box=$('#t-gen');if(!box)return;if(S.demo){toast('Not available in practice mode.');return}
  let ai=true;try{const r=await fetch('/api/session');const j=await r.json();ai=!!j.ai}catch(e){}
+ let terms=[];try{const a=await S.db.doc('access/terms').get();terms=termSort(a.exists?(a.data().list||[]):[])}catch(e){}
  box.innerHTML=`<div class="card"><h3>Create from a scheme of work</h3>
  ${ai?'':'<div class="callout warn"><b>Not switched on yet.</b> The Head of Department needs to add the AI key in Render before this works.</div>'}
  <div class="callout">Choose your scheme of work or scheme of learning, or paste it in. It drafts <b>20 multiple choice questions</b> in four themes covering the term's learning aims. You then check and edit every question, and tick a box to approve it, before learners can sit it. <b>Do not include learner names in what you upload.</b></div>
  <label for="gnf">Scheme of work file (Word, Excel, PowerPoint, PDF or text)</label><input id="gnf" type="file" accept=".docx,.xlsx,.pptx,.pdf,.txt">
  <label for="gnt">Or paste the scheme of work here</label><textarea id="gnt" rows="5"></textarea>
- <div class="row"><div><label for="gnl">Course and level</label><input id="gnl" placeholder="e.g. Level 3 Automotive (IMI)"></div><div><label for="gnx">Term or focus (optional)</label><input id="gnx" placeholder="e.g. Autumn term, units 1 to 3"></div><div><label for="gnn">Assessment name (optional)</label><input id="gnn" placeholder="e.g. Engine systems: autumn practice assessment"></div></div>
+ <div class="row"><div><label for="gnl">Course and level</label><input id="gnl" placeholder="e.g. Level 3 Automotive (IMI)"></div><div><label for="gnm">Term</label><select id="gnm"><option value="">Whole scheme (no term)</option>${terms.map((t,i)=>`<option value="${i}">${esc(t.name)} (${dmy(t.start)} to ${dmy(t.end)})</option>`).join('')}</select></div><div><label for="gnw">Week 1 of your scheme starts on <span class="key">(only if it uses week numbers)</span></label><input id="gnw" type="date"></div><div><label for="gnx">Extra focus (optional)</label><input id="gnx" placeholder="e.g. units 1 and 2 only"></div><div><label for="gnn">Assessment name (optional)</label><input id="gnn" placeholder="e.g. Engine systems: autumn practice assessment"></div></div>
+ ${terms.length?'':'<p class="key">No term dates are set yet. Your Head of Department adds them on their page, and then you can pick a term here.</p>'}
  <p><button class="btn" id="gngo" ${ai?'':'disabled'}>Make the questions</button> <button class="btn alt" id="gncancel">Cancel</button> <span id="gnst" class="key"></span></p></div>`;
  $('#gncancel').onclick=()=>{box.innerHTML=''};
  $('#gngo').onclick=async()=>{
@@ -36720,7 +36722,7 @@ async function openGen(){
   b.disabled=true;st.textContent='Reading your scheme and writing questions. This takes about a minute. Please wait…';
   try{
    let file=null;if(f){file={name:f.name,data:await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(new Error('Could not read that file.'));r.readAsDataURL(f)})}}
-   const j=await apiPost('gen',{file,text,level:lv,focus:$('#gnx').value.trim(),name:$('#gnn').value.trim()});
+   const tm=$('#gnm').value;const j=await apiPost('gen',{file,text,level:lv,focus:$('#gnx').value.trim(),name:$('#gnn').value.trim(),term:tm===''?null:terms[+tm],week1:$('#gnw').value||''});
    S.ed={id:null,locked:false,d:toDraft(j.def)};box.innerHTML='';renderEditor();toast('Draft ready. Check every question, then tick the approval box and save.');
   }catch(e){st.textContent='';toast(e.message||'Could not make the questions.');b.disabled=false}}
  box.scrollIntoView()}
@@ -36758,7 +36760,7 @@ function renderEditor(){
  box.innerHTML=`<div class="card"><h3>${E.id?'Edit assessment':'New assessment'}</h3>
  ${L?'<div class="callout warn">Groups are already using this assessment, so you can fix wording, answers and options, but you cannot add, remove or reorder questions or parts, change a question type, or change the number of options. Use Copy to make a new version instead.</div>':'<div class="callout">Add your parts and questions. Every question is worth 1 mark. You can add a part for each topic or unit.</div>'}
  <div class="row"><div><label for="edn">Assessment name</label><input id="edn" data-top="name" value="${esc(d.name)}" placeholder="e.g. Quick Fire: Engine systems"></div><div><label for="edd">Short description (optional)</label><input id="edd" data-top="desc" value="${esc(d.desc)}" placeholder="e.g. IMI LV02.1 and LV02.2"></div></div>
- <p class="key"><b>${total}</b> question${total===1?'':'s'}, <b>${total}</b> mark${total===1?'':'s'} in all.</p>${d.gen?`<div class="callout warn"><b>Draft made by AI from ${esc(d.gen.file)}.</b> Read every question and check the answer is right. Edit anything that is wrong. Learners cannot sit it until you tick the approval box at the bottom and save.</div>`:''}
+ <p class="key"><b>${total}</b> question${total===1?'':'s'}, <b>${total}</b> mark${total===1?'':'s'} in all.</p>${d.gen?`<div class="callout warn"><b>Draft made by AI from ${esc(d.gen.file)}.</b>${d.gen.period?` Period: ${esc(d.gen.period)}.`:''}${d.gen.covers?` Covers: ${esc(d.gen.covers)}.`:''}${d.gen.notes?`<br><b>Check this:</b> ${esc(d.gen.notes)}<br>`:''} Read every question and check the answer is right. Edit anything that is wrong. Learners cannot sit it until you tick the approval box at the bottom and save.</div>`:''}
  ${d.parts.map((p,pi)=>`<div class="card" data-pi="${pi}"><h3>Part ${p.c||LETTERS[pi]}</h3><div class="row"><div><label>Part title</label><input data-pf="l" value="${esc(p.l)}" placeholder="e.g. Lubrication"></div><div><label>Instructions for learners (optional)</label><input data-pf="note" value="${esc(p.note)}" placeholder="e.g. A calculator is allowed."></div></div>
   ${p.qs.map((q,qi)=>qh(p,pi,q,qi)).join('')}
   ${L?'':`<p class="bar2"><button class="btn alt sm" data-act="addq">Add a question</button>${d.parts.length>1?'<button class="btn alt sm" data-act="pup">Move part up</button><button class="btn alt sm" data-act="pdn">Move part down</button><button class="btn alt sm" data-act="prm">Remove part</button>':''}</p>`}</div>`).join('')}
@@ -36869,15 +36871,27 @@ async function renderLock(l){
   try{const h=await hashPw(pw,unb64(cfg.salt),cfg.it||150000);if(h===cfg.hash){S.ok[l]=true;S.fails=0;const r=$('#rm-'+l);if(r&&r.checked)remember(l,true);show();return}}catch(e){}
   S.fails++;toast('That is not right.');const b=$('#go-'+l);if(b)b.disabled=false};
  $('#go-'+l).onclick=go;$('#pw-'+l).onkeydown=e=>{if(e.key==='Enter')go()};return false}
+
+const termSort=l=>l.slice().sort((a,b)=>(a.start||'').localeCompare(b.start||''));
+const dmy=s=>{try{return new Date(s+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})}catch(e){return s}};
+function termsHtml(){const T=(S.terms||[]).map((t,i)=>Object.assign({i},t)).sort((a,b)=>(a.start||'').localeCompare(b.start||''));
+ return `<h2>Term dates</h2><div class="callout">Set these once. Tutors pick a term when they create an assessment from a scheme of work, and the questions come only from what is timetabled in that term.</div>
+ <div style="overflow-x:auto"><table><tr><th>Term</th><th>Starts</th><th>Ends</th><th></th></tr>${T.map(t=>`<tr><td>${esc(t.name)}</td><td>${dmy(t.start)}</td><td>${dmy(t.end)}</td><td><button class="btn alt" data-trm="${t.i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4">No terms added yet.</td></tr>'}</table></div>
+ <div class="row"><div><label for="tn">Term name</label><input id="tn" placeholder="e.g. Autumn 1"></div><div><label for="ts">Starts</label><input id="ts" type="date"></div><div><label for="te">Ends</label><input id="te" type="date"></div><div style="align-self:end"><button class="btn" id="tadd">Add term</button></div></div>`}
+async function saveTerms(list){try{await S.db.doc('access/terms').set({list});S.terms=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
+function wireTerms(){
+ const a=$('#tadd');if(a)a.onclick=()=>{const n=$('#tn').value.trim(),st=$('#ts').value,e=$('#te').value;if(!n||!st||!e){toast('Enter a name, a start date and an end date.');return}if(e<st){toast('The end date is before the start date.');return}saveTerms((S.terms||[]).concat([{name:n,start:st,end:e}]))};
+ $$('#bd-hod [data-trm]').forEach(b=>b.onclick=()=>saveTerms((S.terms||[]).filter((_,i)=>i!==+b.dataset.trm)))}
+
 function accessHtml(){
- return `<h2>Tutor access</h2><div class="callout"><b>Only the people listed here see the Tutor section</b>, and only for groups assigned to them. Each person then creates their own account on the sign-in page using this same email.</div>
+ return termsHtml()+`<h2>Tutor access</h2><div class="callout"><b>Only the people listed here see the Tutor section</b>, and only for groups assigned to them. Each person then creates their own account on the sign-in page using this same email.</div>
  <table><tr><th>Name</th><th>Email</th><th></th></tr>${S.access.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${esc(t.email)}</td><td><button class="btn alt" data-rm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3">No tutors added yet.</td></tr>'}</table>
  <div class="row"><div><label for="an">Name</label><input id="an"></div><div><label for="ae">Email address</label><input id="ae" type="email"></div><div style="align-self:end"><button class="btn" id="aadd">Add tutor</button></div></div>
  <h2>Passwords and access codes</h2><div class="callout">Tutors sign in with their own account, so they do not need a separate password. This is the extra lock on your dashboard.</div>
  ${['hod'].map(l=>`<div class="row"><div><label for="pw_${l}">${LV[l].name} (${LV[l].min}+ characters) <span class="key">${S.cfg[l]?'Set':'Not set'}</span></label><input id="pw_${l}" type="password" autocomplete="new-password"></div><div style="align-self:end"><button class="btn alt" data-pw="${l}">${S.cfg[l]?'Change':'Set'}</button></div></div>`).join('')}`}
 async function saveAccess(list){try{await S.db.doc('access/tutors').set({list});S.access=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
 function wireAccess(){
- $('#hlock').onclick=lockAll;
+ wireTerms();$('#hlock').onclick=lockAll;
  $('#aadd').onclick=()=>{const n=$('#an').value.trim(),e=$('#ae').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(S.access.some(t=>t.email===e)){toast('That email is already on the list.');return}saveAccess(S.access.concat([{name:n,email:e}]))};
  $$('#bd-hod [data-rm]').forEach(b=>b.onclick=()=>saveAccess(S.access.filter((_,i)=>i!==+b.dataset.rm)));
  $$('#bd-hod [data-pw]').forEach(b=>b.onclick=async()=>{const l=b.dataset.pw,inp=$('#pw_'+l),p=inp.value;if(p.length<LV[l].min){toast('Use at least '+LV[l].min+' characters.');return}try{await savePw(l,p);toast(LV[l].name+' saved.');renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}})}
@@ -37279,7 +37293,7 @@ async function boot(){
  if(!S.db){main.innerHTML='<div class="callout warn">This page needs you to be signed in with access to it. Ask your tutor to share it with you.</div>';return}
  if(S.user){try{S.me.id=await S.user.id();try{const m=await S.user.me();S.me.email=String((m&&m.email)||'').toLowerCase();S.me.name=(m&&m.name)||''}catch(e){}
   const edit=!!(await S.user.canEdit());S.me.owner=!!(await S.user.isOwner());const w=await S.user.can('data.write');S.me.canWrite=w!==false;
-  if(edit){try{const a=await S.db.doc('access/tutors').get();S.access=a.exists?(a.data().list||[]):[]}catch(e){}S.me.staff=S.me.owner||(!!S.me.email&&S.access.some(x=>x.email===S.me.email))}}catch(e){}}
+  if(edit){try{const a=await S.db.doc('access/tutors').get();S.access=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/terms').get();S.terms=a.exists?(a.data().list||[]):[]}catch(e){}S.me.staff=S.me.owner||(!!S.me.email&&S.access.some(x=>x.email===S.me.email))}}catch(e){}}
  const sec=n=>`<section id="v-${n}"${n==='learner'?'':' class="hide"'}>${n==='learner'?learnerIntro():''}<div id="lk-${n}"></div><div id="bd-${n}" class="hide"></div></section>`;
  main.innerHTML=sec('learner')+(S.me.staff?sec('tutor'):'')+(S.me.owner?sec('hod'):'');
  buildLearner();if(S.me.staff)buildTutor();if(S.me.owner){await Promise.all(['hod','tutor','learner'].map(ensureCfg))}

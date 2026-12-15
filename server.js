@@ -214,9 +214,11 @@ const GEN_TOOL = {
   name: 'save_assessment',
   description: 'Save the practice assessment: four themes drawn from the scheme of work, five multiple choice questions each.',
   input_schema: {
-    type: 'object', required: ['title', 'themes'],
+    type: 'object', required: ['title', 'themes', 'covers'],
     properties: {
-      title: { type: 'string', description: 'Short assessment title, e.g. "Engine systems: autumn term practice assessment"' },
+      title: { type: 'string', description: 'Short assessment title, e.g. "Engine systems: Autumn 1 practice assessment". Include the term name if one was given.' },
+      covers: { type: 'string', description: 'Which part of the scheme you used, e.g. "Weeks 1 to 7: units 1 and 2". Under 150 characters.' },
+      notes: { type: 'string', description: 'Only if needed: anything the tutor should check, e.g. the scheme has no dates or week numbers so you could not tell which content falls in the period. Otherwise leave empty. Under 250 characters.' },
       themes: {
         type: 'array', minItems: 4, maxItems: 4,
         items: {
@@ -245,7 +247,8 @@ const GEN_SYSTEM = `You write practice assessments for a UK further education co
 
 Rules:
 - Group the term's learning aims into exactly four themes of five questions each. If the scheme lists more than four aims, combine related ones. If fewer, split sensibly. Use the scheme's own wording for theme names where you can.
-- Cover the whole term. Spread questions across the themes and across the scheme's units or weeks, so no important aim is missed.
+- Cover the whole assessment period. Spread questions across the themes and across the scheme's units or weeks, so no important aim is missed.
+- If the tutor gives an assessment period (dates and/or scheme weeks), write questions ONLY from content the scheme timetables inside that period, matching by date or by week number. Do not use content from earlier or later periods. If you cannot tell which content falls in the period (the scheme has no dates or week numbers), use the whole scheme or the focus the tutor gave, and say so in "notes".
 - Test understanding and application, not trivia. Use short workshop or site scenarios where they fit. Include some questions on safe working and some on simple calculations if the scheme contains them.
 - Pitch the wording to the course level the tutor gives. Use plain UK English. Short sentences. No jargon the learners have not met in the scheme.
 - Each question has exactly four options and exactly one correct answer. Make wrong options believable (common misconceptions), similar in length and style to the right one. Never use "all of the above", "none of the above" or "both".
@@ -289,7 +292,21 @@ function cleanGen(inp, meta) {
       })
     };
   });
-  return { name: str(meta.name || inp.title, 120) || 'Practice assessment', desc: str(meta.level, 120), parts, status: 'draft', gen: { file: meta.file, at: Date.now(), model: AI_MODEL, by: meta.by } };
+  return { name: str(meta.name || inp.title, 120) || 'Practice assessment', desc: str(meta.level, 120), parts, status: 'draft', gen: { file: meta.file, at: Date.now(), model: AI_MODEL, by: meta.by, period: meta.period || '', covers: str(inp.covers, 150), notes: str(inp.notes, 250) } };
+}
+
+const isoDay = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+const longDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+function periodText(b) { /* turns the term and week 1 date into plain words for the AI, or '' */
+  const t = b.term; if (!t || !isoDay(t.start) || !isoDay(t.end) || t.end < t.start) return { text: '', label: '' };
+  const label = String(t.name || 'Term').slice(0, 60) + ' (' + longDay(t.start) + ' to ' + longDay(t.end) + ')';
+  let text = 'Assessment period: ' + label + '.';
+  if (isoDay(b.week1)) {
+    const day = 864e5, w = d => Math.floor((Date.parse(d + 'T00:00:00Z') - Date.parse(b.week1 + 'T00:00:00Z')) / (7 * day)) + 1;
+    const a = Math.max(1, w(t.start)), z = Math.max(a, w(t.end));
+    text += ' The scheme\'s Week 1 begins on ' + longDay(b.week1) + ', so this period covers scheme weeks ' + a + ' to ' + z + '.';
+  }
+  return { text, label };
 }
 const genUse = new Map();
 function genAllowed(email) { const h = genUse.get(email) || []; const now = Date.now(), recent = h.filter(t => now - t < 3600e3); genUse.set(email, recent); return recent.length < 15; }
@@ -448,7 +465,7 @@ const server = http.createServer(async (req, res) => {
       if (!genAllowed(user.email)) return send(res, 429, { error: 'That is plenty for one hour. Try again later.' });
       const b = await body(req, 14e6);
       let file = '(pasted text)', content;
-      const brief = 'Course and level: ' + String(b.level || 'not given').slice(0, 200) + '\nTerm or focus: ' + String(b.focus || 'whole scheme').slice(0, 200);
+      const per = periodText(b), brief = 'Course and level: ' + String(b.level || 'not given').slice(0, 200) + '\n' + (per.text ? per.text + '\n' : '') + 'Extra focus from the tutor: ' + String(b.focus || 'none').slice(0, 200);
       try {
         if (b.file && b.file.data) {
           file = String(b.file.name || 'file').slice(0, 100); const r = readScheme(b.file);
@@ -459,7 +476,7 @@ const server = http.createServer(async (req, res) => {
           const t = String(b.text || ''); if (t.replace(/\s/g, '').length < 150) throw Object.assign(new Error('Add your scheme of work: choose a file, or paste at least a few lines of it.'), { plain: true });
           content = [{ type: 'text', text: brief + '\n\nScheme of work:\n\n' + t.slice(0, 80000) }];
         }
-        const draft = cleanGen(await askClaude(content), { name: String(b.name || '').trim(), level: String(b.level || '').trim(), file, by: user.email });
+        const draft = cleanGen(await askClaude(content), { name: String(b.name || '').trim(), level: String(b.level || '').trim(), file, by: user.email, period: per.label });
         const h = genUse.get(user.email) || []; h.push(Date.now()); genUse.set(user.email, h);
         audit(user.email, 'generated questions from ' + file);
         return send(res, 200, { ok: true, def: draft });
