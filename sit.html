@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Practice assessment</title>
+<style>
+:root{--plum:#7A2A68;--ink:#1B1B1B;--blue:#005A8E;--line:#6B7078;--soft:#F4EDF2}
+*{box-sizing:border-box}
+body{margin:0;font:18px/1.5 Arial,Helvetica,sans-serif;color:var(--ink);background:#fff}
+header{background:var(--plum);color:#fff;padding:14px 18px}
+header b{font-size:20px}
+header span{display:block;font-size:15px;opacity:.95}
+main{max-width:720px;margin:0 auto;padding:18px}
+h1{font-size:26px;line-height:1.2;margin:.4em 0 .3em;color:var(--plum)}
+h2{font-size:20px;margin:1.4em 0 .4em}
+label.l{display:block;font-weight:bold;margin:14px 0 6px}
+input[type=text],input[inputmode]{width:100%;font:inherit;padding:12px;border:2px solid var(--line);border-radius:8px}
+input:focus-visible,button:focus-visible,.opt:focus-within{outline:3px solid var(--blue);outline-offset:2px}
+.btn{font:inherit;font-weight:bold;background:var(--plum);color:#fff;border:2px solid var(--plum);border-radius:8px;padding:12px 22px;cursor:pointer;min-height:48px}
+.btn:disabled{background:#8d8f95;border-color:#8d8f95;cursor:not-allowed}
+.btn.alt{background:#fff;color:var(--plum)}
+.callout{border-left:6px solid var(--plum);background:var(--soft);padding:10px 14px;margin:14px 0}
+.err{border-left-color:#B84A00;background:#FFF1E6}
+.band{background:var(--plum);color:#fff;padding:8px 12px;font-weight:bold;margin:26px 0 10px;border-radius:6px}
+fieldset{border:2px solid var(--line);border-radius:8px;margin:0 0 14px;padding:10px 14px 6px}
+legend{font-weight:bold;padding:0 6px;max-width:100%}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border:2px solid transparent;border-radius:8px;cursor:pointer;min-height:48px}
+.opt:hover{background:var(--soft)}
+.opt input{width:24px;height:24px;margin:2px 0 0;flex:none;accent-color:var(--plum)}
+.opt.sel{border-color:var(--plum);background:var(--soft)}
+.ns{color:#3B4048;font-size:16px}
+.top{position:sticky;top:0;background:#fff;border-bottom:3px solid var(--plum);padding:8px 0;margin:0 -18px;padding-left:18px;padding-right:18px;z-index:5;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.bar{height:16px;border:2px solid #111;background:#fff;position:relative;border-radius:3px}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--blue)}
+.row{display:grid;grid-template-columns:1fr 120px 60px;gap:10px;align-items:center;margin:8px 0}
+.hide{display:none}
+.big{font-size:44px;font-weight:bold;color:var(--plum);line-height:1.1}
+@media(max-width:520px){.row{grid-template-columns:1fr 80px 50px}}
+</style>
+</head>
+<body>
+<header><b>EKC Broadstairs College</b><span>Practice assessment</span></header>
+<main>
+<div id="s-code">
+ <h1>Practice assessment</h1>
+ <div class="callout"><b>This is not a pass or fail test.</b> It helps your tutor plan your course around you. Choose &quot;Not sure&quot; if you do not know. That is a useful answer.</div>
+ <label class="l" for="code">Class code from your tutor</label>
+ <input id="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" style="text-transform:uppercase;letter-spacing:3px;font-size:24px">
+ <div id="e-code" class="callout err hide" role="alert"></div>
+ <p><button class="btn" id="go">Start</button></p>
+</div>
+
+<div id="s-q" class="hide">
+ <div class="top"><b id="ttl"></b><span id="prog" aria-live="polite"></span></div>
+ <p id="grp"></p>
+ <label class="l" for="nm">Your full name</label>
+ <input id="nm" type="text" autocomplete="name" maxlength="80">
+ <div id="form"></div>
+ <div id="e-sub" class="callout err hide" role="alert"></div>
+ <p><button class="btn" id="sub">Submit my answers</button></p>
+</div>
+
+<div id="s-done" class="hide" aria-live="polite">
+ <h1 id="dh"></h1>
+ <p class="big" id="dscore"></p>
+ <p>This is a practice assessment. It is not a pass or fail. Your tutor will talk it through with you.</p>
+ <div id="dparts"></div>
+ <p><b>You can close this page now.</b></p>
+</div>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(s){return document.querySelector(s)};
+var D={code:'',parts:[],title:'',total:0},submitted=false;
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function post(path,body){
+ return fetch('/api/sit/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'sp'},body:JSON.stringify(body)})
+  .then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok)throw new Error(j.error||'Something went wrong. Try again.');return j})},
+        function(){throw new Error('No connection. Check your wifi and try again.')})}
+function store(k,v){try{if(v===undefined)return JSON.parse(sessionStorage.getItem(k)||'null');if(v===null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
+function show(id){['s-code','s-q','s-done'].forEach(function(x){$('#'+x).classList.toggle('hide',x!==id)});window.scrollTo(0,0)}
+
+$('#go').onclick=start;$('#code').onkeydown=function(e){if(e.key==='Enter')start()};
+function start(){
+ var c=$('#code').value.trim();var e=$('#e-code');e.classList.add('hide');
+ if(c.length<6){e.textContent='Type the 6 letters and numbers your tutor gave you.';e.classList.remove('hide');return}
+ var b=$('#go');b.disabled=true;
+ post('open',{code:c}).then(function(j){D.code=c;D.parts=j.parts;D.title=j.title;build(j);show('s-q')})
+  .catch(function(err){e.textContent=err.message;e.classList.remove('hide')})
+  .then(function(){b.disabled=false})}
+
+function build(j){
+ $('#ttl').textContent=j.title;$('#grp').textContent=j.group;document.title=j.title;
+ var saved=store('sp_ans_'+D.code)||{},n=0,h='';D.total=0;
+ j.parts.forEach(function(p){
+  h+='<div class="band">'+esc(p.l||('Part '+p.c))+'</div>'+(p.note?'<div class="callout">'+esc(p.note)+'</div>':'');
+  p.items.forEach(function(q,i){
+   n++;D.total++;var name=p.c+'_'+i,val=saved[name];
+   h+='<fieldset data-n="'+name+'"><legend>'+n+'. '+esc(q.t)+'</legend>';
+   if(q.ty==='mc'){
+    q.opts.forEach(function(o){var v=o.charAt(1);h+='<label class="opt'+(val===v?' sel':'')+'"><input type="radio" name="'+name+'" value="'+v+'"'+(val===v?' checked':'')+'> <span>'+esc(o)+'</span></label>'});
+    h+='<label class="opt ns'+(val==='-'?' sel':'')+'"><input type="radio" name="'+name+'" value="-"'+(val==='-'?' checked':'')+'> <span>Not sure</span></label>';
+   }else{
+    h+='<input type="text" inputmode="decimal" autocomplete="off" aria-label="Your answer to question '+n+'" data-n="'+name+'" value="'+esc(val&&val!=='-'?val:'')+'">'+'<label class="opt ns"><input type="checkbox" data-ns="'+name+'"'+(val==='-'?' checked':'')+'> <span>Not sure</span></label>';
+   }
+   h+='</fieldset>'})});
+ $('#form').innerHTML=h;
+ var nm=store('sp_name_'+D.code);if(nm)$('#nm').value=nm;
+ progress()}
+
+function collect(){
+ var a={},got=0;
+ D.parts.forEach(function(p){a[p.c]=p.items.map(function(q,i){
+  var name=p.c+'_'+i,v='';
+  if(q.ty==='mc'){var r=document.querySelector('input[name="'+name+'"]:checked');v=r?r.value:''}
+  else{var ns=document.querySelector('[data-ns="'+name+'"]'),t=document.querySelector('input[type=text][data-n="'+name+'"]');v=ns&&ns.checked?'-':(t?t.value.trim():'')}
+  if(v)got++;return v})});
+ return {a:a,got:got}}
+function flat(a){var o={};Object.keys(a).forEach(function(c){a[c].forEach(function(v,i){if(v)o[c+'_'+i]=v})});return o}
+function progress(){var c=collect();$('#prog').textContent=c.got+' of '+D.total+' answered';store('sp_ans_'+D.code,flat(c.a));
+ document.querySelectorAll('.opt').forEach(function(l){var i=l.querySelector('input');l.classList.toggle('sel',!!(i&&i.checked))})}
+$('#form').addEventListener('input',progress);$('#form').addEventListener('change',progress);
+$('#nm').addEventListener('input',function(){store('sp_name_'+D.code,$('#nm').value)});
+window.addEventListener('beforeunload',function(e){if(!submitted&&!$('#s-q').classList.contains('hide')&&collect().got>0){e.preventDefault();e.returnValue=''}});
+
+$('#sub').onclick=function(){
+ var e=$('#e-sub');e.classList.add('hide');
+ var name=$('#nm').value.trim();
+ if(name.length<2){e.textContent='Please type your full name at the top.';e.classList.remove('hide');$('#nm').focus();return}
+ var c=collect();
+ if(c.got<D.total){
+  var first=null;D.parts.forEach(function(p){p.items.forEach(function(q,i){if(!first&&!c.a[p.c][i])first=p.c+'_'+i})});
+  e.textContent='You have answered '+c.got+' of '+D.total+'. Please answer the rest. Choose "Not sure" if you do not know.';e.classList.remove('hide');
+  var f=document.querySelector('[data-n="'+first+'"]');if(f)f.scrollIntoView({block:'center'});return}
+ var b=$('#sub');b.disabled=true;b.textContent='Sending…';
+ post('submit',{code:D.code,name:name,answers:c.a}).then(function(j){
+   submitted=true;store('sp_ans_'+D.code,null);store('sp_name_'+D.code,null);
+   $('#dh').textContent='Thank you, '+j.name+'.';$('#dscore').textContent='You scored '+j.score+' out of '+j.total;
+   $('#dparts').innerHTML=j.parts.map(function(p){var pc=p.n?Math.round(p.got/p.n*100):0;return '<div class="row"><span>'+esc(p.l)+'</span><span class="bar" role="img" aria-label="'+p.got+' out of '+p.n+'"><i style="width:'+pc+'%"></i></span><b>'+p.got+'/'+p.n+'</b></div>'}).join('');
+   show('s-done')})
+  .catch(function(err){e.textContent=err.message;e.classList.remove('hide');b.disabled=false;b.textContent='Submit my answers'})}
+})();
+</script>
+</body>
+</html>

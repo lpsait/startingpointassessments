@@ -81,7 +81,7 @@ function userFrom(req) {
 }
 
 /* ---------- document rules (same as the Claude version) ---------- */
-const RULES = { open: [0, 2], gate: [0, 3], groups: [2, 2], keys: [2, 2], marks: [2, 2], responses: [2, 2], access: [2, 3], hod: [3, 3], defs: [2, 2] };
+const RULES = { open: [0, 2], gate: [0, 3], groups: [2, 2], keys: [2, 2], marks: [2, 2], responses: [2, 2], access: [2, 3], hod: [3, 3], defs: [2, 2], sits: [2, 2] };
 const canRead = (u, c) => !!RULES[c] && u.level >= RULES[c][0];
 const canWrite = (u, c) => !!RULES[c] && u.level >= RULES[c][1];
 
@@ -104,10 +104,10 @@ function merge(a, b) {
 
 /* ---------- http helpers ---------- */
 const send = (res, code, obj) => { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(b); };
-function body(req) {
+function body(req, limit) {
   return new Promise((ok, no) => {
     let n = 0; const ch = [];
-    req.on('data', d => { n += d.length; if (n > 2e6) { no(Object.assign(new Error('too big'), { code: 413 })); req.destroy(); } else ch.push(d); });
+    req.on('data', d => { n += d.length; if (n > (limit || 2e6)) { no(Object.assign(new Error('too big'), { code: 413 })); req.destroy(); } else ch.push(d); });
     req.on('end', () => { try { ok(ch.length ? JSON.parse(Buffer.concat(ch).toString('utf8')) : {}); } catch (e) { no(Object.assign(new Error('bad json'), { code: 400 })); } });
   });
 }
@@ -123,7 +123,7 @@ const cache = new Map();
 function staticFile(req, res, name) {
   let ent = cache.get(name);
   if (!ent) {
-    if (FLAT && name !== 'index.html' && name !== 'admin.html') return false;
+    if (FLAT && name !== 'index.html' && name !== 'admin.html' && name !== 'sit.html') return false;
     const f = path.join(PUBLIC, name);
     if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
     const raw = fs.readFileSync(f);
@@ -148,6 +148,177 @@ function backup() {
 backup(); setInterval(backup, 6 * 3600e3).unref();
 setInterval(() => q.purgeSess.run(Date.now()), 3600e3).unref();
 
+
+/* =====================================================================
+   Scheme of work -> 20 draft questions (needs ANTHROPIC_API_KEY)
+   ===================================================================== */
+const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
+const AI_MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
+const AI_URL = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com') + '/v1/messages';
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/* Minimal zip reader (docx, xlsx and pptx are zip files). No packages needed. */
+function unzipSome(buf, want) {
+  let e = buf.length - 22; while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a zip');
+  const n = buf.readUInt16LE(e + 10); let p = buf.readUInt32LE(e + 16), total = 0; const out = {};
+  for (let i = 0; i < n; i++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28), el = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), lho = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nl);
+    if (want(name)) {
+      const ds = lho + 30 + buf.readUInt16LE(lho + 26) + buf.readUInt16LE(lho + 28), data = buf.subarray(ds, ds + csize);
+      const raw = method === 0 ? data : zlib.inflateRawSync(data, { maxOutputLength: 30e6 });
+      total += raw.length; if (total > 60e6) throw new Error('too big');
+      out[name] = raw.toString('utf8');
+    }
+    p += 46 + nl + el + cl;
+  }
+  return out;
+}
+const unxml = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&#x([0-9a-f]+);/gi, (m, d) => String.fromCodePoint(parseInt(d, 16))).replace(/&amp;/g, '&');
+function docxText(buf) {
+  const f = unzipSome(buf, n => /^word\/(document|header\d*|footer\d*)\.xml$/.test(n)), x = f['word/document.xml'];
+  if (!x) throw new Error('no text');
+  return unxml(x.replace(/<w:tab\/>/g, '\t').replace(/<\/w:tc>/g, ' | ').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, ''));
+}
+function pptxText(buf) {
+  const f = unzipSome(buf, n => /^ppt\/(slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/.test(n));
+  const names = Object.keys(f).sort((a, b) => (parseInt(a.replace(/\D+/g, '')) || 0) - (parseInt(b.replace(/\D+/g, '')) || 0));
+  return names.map(n => unxml(f[n].replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, ''))).join('\n\n');
+}
+function xlsxText(buf) {
+  const f = unzipSome(buf, n => n === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n) || n === 'xl/workbook.xml');
+  const ss = []; (f['xl/sharedStrings.xml'] || '').replace(/<si[ >][\s\S]*?<\/si>/g, m => { ss.push(unxml((m.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map(t => t.replace(/<[^>]+>/g, '')).join(''))); return m; });
+  const sheets = Object.keys(f).filter(n => n.startsWith('xl/worksheets/')).sort((a, b) => (parseInt(a.replace(/\D+/g, '')) || 0) - (parseInt(b.replace(/\D+/g, '')) || 0));
+  return sheets.map((n, si) => 'Sheet ' + (si + 1) + '\n' + (f[n].match(/<row[ >][\s\S]*?<\/row>/g) || []).map(r => (r.match(/<c [\s\S]*?(<\/c>|\/>)/g) || []).map(c => {
+    const t = /t="(\w+)"/.exec(c), v = /<v>([\s\S]*?)<\/v>/.exec(c);
+    if (t && t[1] === 's' && v) return ss[+v[1]] || '';
+    if (t && t[1] === 'inlineStr') return unxml((c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [, ''])[1]);
+    return v ? unxml(v[1]) : '';
+  }).join('\t')).filter(r => r.replace(/\t/g, '').trim()).join('\n')).join('\n\n');
+}
+function readScheme(file) {
+  const name = String(file.name || '').toLowerCase(), buf = Buffer.from(String(file.data || ''), 'base64');
+  if (!buf.length) throw Object.assign(new Error('That file looks empty.'), { plain: true });
+  if (name.endsWith('.pdf')) return { pdf: buf };
+  try {
+    if (name.endsWith('.docx')) return { text: docxText(buf) };
+    if (name.endsWith('.pptx')) return { text: pptxText(buf) };
+    if (name.endsWith('.xlsx')) return { text: xlsxText(buf) };
+    if (name.endsWith('.txt') || name.endsWith('.md') || name.endsWith('.csv')) return { text: buf.toString('utf8') };
+  } catch (e) { throw Object.assign(new Error('Could not read that file. Save it as a .docx, .xlsx or .pdf and try again, or paste the text in.'), { plain: true }); }
+  throw Object.assign(new Error('That file type is not supported. Use .docx, .xlsx, .pptx, .pdf or .txt, or paste the text in.'), { plain: true });
+}
+const GEN_TOOL = {
+  name: 'save_assessment',
+  description: 'Save the practice assessment: four themes drawn from the scheme of work, five multiple choice questions each.',
+  input_schema: {
+    type: 'object', required: ['title', 'themes'],
+    properties: {
+      title: { type: 'string', description: 'Short assessment title, e.g. "Engine systems: autumn term practice assessment"' },
+      themes: {
+        type: 'array', minItems: 4, maxItems: 4,
+        items: {
+          type: 'object', required: ['aim', 'questions'],
+          properties: {
+            aim: { type: 'string', description: 'The learning aim or theme this part covers, in the scheme\'s own words where possible, under 60 characters' },
+            questions: {
+              type: 'array', minItems: 5, maxItems: 5,
+              items: {
+                type: 'object', required: ['stem', 'options', 'correct', 'link'],
+                properties: {
+                  stem: { type: 'string' },
+                  options: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string' } },
+                  correct: { type: 'integer', minimum: 0, maximum: 3, description: 'Index (0 to 3) of the one correct option' },
+                  link: { type: 'string', description: 'Which topic, week, unit or learning outcome in the scheme this question checks, under 100 characters' }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+};
+const GEN_SYSTEM = `You write practice assessments for a UK further education college (vocational courses: construction, engineering, automotive). A tutor has given you a scheme of work or scheme of learning for a term. Write exactly 20 multiple choice questions that check learners' understanding of that term's learning aims.
+
+Rules:
+- Group the term's learning aims into exactly four themes of five questions each. If the scheme lists more than four aims, combine related ones. If fewer, split sensibly. Use the scheme's own wording for theme names where you can.
+- Cover the whole term. Spread questions across the themes and across the scheme's units or weeks, so no important aim is missed.
+- Test understanding and application, not trivia. Use short workshop or site scenarios where they fit. Include some questions on safe working and some on simple calculations if the scheme contains them.
+- Pitch the wording to the course level the tutor gives. Use plain UK English. Short sentences. No jargon the learners have not met in the scheme.
+- Each question has exactly four options and exactly one correct answer. Make wrong options believable (common misconceptions), similar in length and style to the right one. Never use "all of the above", "none of the above" or "both".
+- Each question must make sense on its own, without the scheme in front of the learner. Do not refer to "the scheme", "the module" or "the document".
+- Only use facts that are in the scheme or are standard accepted knowledge for the subject. Do not invent standards, figures, regulation numbers or part numbers. If you are unsure of a fact, choose a different question.
+- Do not include any learner or staff names.
+- In "link", say which topic, week or learning outcome from the scheme each question checks, so the tutor can trace it.
+Call save_assessment once with the result.`;
+async function askClaude(content) {
+  const r = await fetch(AI_URL, {
+    method: 'POST', signal: AbortSignal.timeout(170000),
+    headers: { 'content-type': 'application/json', 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: 8000, system: GEN_SYSTEM, tools: [GEN_TOOL], tool_choice: { type: 'tool', name: 'save_assessment' }, messages: [{ role: 'user', content }] })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { console.error('AI error', r.status, JSON.stringify(j).slice(0, 300)); throw Object.assign(new Error(r.status === 401 ? 'The AI key is not accepted. Ask the Head of Department to check it.' : r.status === 429 ? 'The AI service is busy or the spending limit has been reached. Try again in a minute.' : 'The AI service could not make the questions just now. Try again.'), { plain: true }); }
+  const t = (j.content || []).find(c => c.type === 'tool_use');
+  if (!t || !t.input) throw Object.assign(new Error('The AI did not return questions. Try again.'), { plain: true });
+  return t.input;
+}
+function cleanGen(inp, meta) {
+  const th = inp && inp.themes; if (!Array.isArray(th) || th.length !== 4) throw Object.assign(new Error('The AI returned the wrong number of themes. Try again.'), { plain: true });
+  const str = (x, n) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, n);
+  const parts = th.map((t, pi) => {
+    if (!t || !Array.isArray(t.questions) || t.questions.length !== 5) throw Object.assign(new Error('The AI returned the wrong number of questions. Try again.'), { plain: true });
+    return {
+      c: LETTERS[pi], l: str(t.aim, 60) || ('Theme ' + (pi + 1)),
+      qs: t.questions.map(x => {
+        const o = (x.options || []).map(v => str(v, 200));
+        if (o.length !== 4 || o.some(v => !v) || !Number.isInteger(x.correct) || x.correct < 0 || x.correct > 3 || !str(x.stem, 500)) throw Object.assign(new Error('One question came back incomplete. Try again.'), { plain: true });
+        const right = o[x.correct], idx = o.map((v, i) => i);
+        for (let i = idx.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [idx[i], idx[j]] = [idx[j], idx[i]]; }   /* shuffle so the right answer is not always in the same place */
+        const opts = idx.map(i => o[i]);
+        return { t: str(x.stem, 500), ty: 'mc', opts, kl: 'abcd'[opts.indexOf(right)], link: str(x.link, 120) };
+      })
+    };
+  });
+  return { name: str(meta.name || inp.title, 120) || 'Practice assessment', desc: str(meta.level, 120), parts, status: 'draft', gen: { file: meta.file, at: Date.now(), model: AI_MODEL, by: meta.by } };
+}
+const genUse = new Map();
+function genAllowed(email) { const h = genUse.get(email) || []; const now = Date.now(), recent = h.filter(t => now - t < 3600e3); genUse.set(email, recent); return recent.length < 15; }
+
+/* =====================================================================
+   Online sitting: class code, no learner accounts, marks itself
+   ===================================================================== */
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const sitDoc = gid => { const r = q.getDoc.get('sits', gid); return r ? JSON.parse(r.data) : null; };
+const getJ = (c, id) => { const r = q.getDoc.get(c, id); return r ? JSON.parse(r.data) : null; };
+const SIT_HOURS = 12;
+function findSit(code) {
+  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length < 6) return null;
+  for (const r of q.listDocs.all('sits')) { let d; try { d = JSON.parse(r.data); } catch (e) { continue; } if (d.open && d.code === code && Date.now() - d.at < SIT_HOURS * 3600e3) return { gid: r.id, s: d }; }
+  return null;
+}
+const sitBlock = def => { /* why this assessment cannot be sat online, or null */
+  if (!def || !Array.isArray(def.parts) || !def.parts.length) return 'This assessment has no questions.';
+  if (def.status === 'draft') return 'The questions have not been approved yet. Open the assessment, check the questions and tick the approval box, then save.';
+  for (const p of def.parts) for (const x of (p.qs || [])) if (x.ty !== 'mc' && x.ty !== 'num') return 'Online sitting only works when every question is multiple choice or a number answer. This assessment has written or practical questions.';
+  return null;
+};
+const paperFor = def => def.parts.map((p, pi) => ({ c: p.c || LETTERS[pi], l: p.l || '', note: p.note || '', items: p.qs.map(x => x.ty === 'mc' ? { t: x.t, ty: 'mc', opts: (x.opts || []).map((o, j) => '(' + LETTERS[j].toLowerCase() + ') ' + o) } : { t: x.t, ty: 'num' }) }));
+const parseNumber = s => { const m = String(s || '').replace(/,/g, '').match(/-?\d*\.?\d+/); return m ? parseFloat(m[0]) : null; };
+function scoreItem(x, ans) {
+  if (x.ty === 'mc') return ans && ans === x.kl ? 1 : 0;
+  const n = parseNumber(ans), tol = (x.tol == null ? 0.5 : x.tol) / 100;
+  return n != null && Math.abs(n - x.n) <= Math.max(1e-9, Math.abs(x.n) * tol) ? 1 : 0;
+}
+const nameKey = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
+const sitFails = new Map();
+const sitLocked = ip => { const f = sitFails.get(ip); return f && f.n >= 40 && f.until > Date.now(); };
+const sitFail = ip => { const f = sitFails.get(ip) || { n: 0, until: 0 }; if (f.until && f.until < Date.now()) { f.n = 0; f.until = 0; } f.n++; if (f.n >= 40) f.until = Date.now() + 15 * 60e3; sitFails.set(ip, f); };
+const completeFor = (m, def) => !!m && def.parts.every((p, pi) => { const a = m[p.c || LETTERS[pi]]; return Array.isArray(a) && a.length === p.qs.length && a.every(v => v === 0 || v === 1); });
+
 /* ---------- routes ---------- */
 const server = http.createServer(async (req, res) => {
   try {
@@ -163,6 +334,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }
       if (p === '/' || p === '/index.html') return staticFile(req, res, 'index.html');
       if (p === '/admin') return staticFile(req, res, 'admin.html');
+      if (p === '/sit') { if (staticFile(req, res, 'sit.html')) return; res.writeHead(404); return res.end('Not found'); }
       if (staticFile(req, res, p.slice(1))) return;
       res.writeHead(404); return res.end('Not found');
     }
@@ -171,7 +343,7 @@ const server = http.createServer(async (req, res) => {
     const user = userFrom(req);
 
     if (parts[0] === 'session' && req.method === 'GET')
-      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2 }, setup: q.userCount.get().n === 0 });
+      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2 }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
 
     if (parts[0] === 'setup' && req.method === 'POST') {
       const b = await body(req);
@@ -206,6 +378,38 @@ const server = http.createServer(async (req, res) => {
       const t = cookieOf(req); if (t) q.delSess.run(sha(t));
       res.setHeader('Set-Cookie', 'sp=; HttpOnly; Path=/; Max-Age=0'); return send(res, 200, { ok: true });
     }
+
+    /* ----- public: learners sitting an assessment with a class code (no account) ----- */
+    if (parts[0] === 'sit' && req.method === 'POST') {
+      const ip = ipOf(req); if (sitLocked(ip)) return send(res, 429, { error: 'Too many wrong codes from this network. Wait 15 minutes, or ask your tutor.' });
+      const b = await body(req), hit = findSit(b.code);
+      if (!hit) { sitFail(ip); return send(res, 404, { error: 'That code is not open. Check it with your tutor.' }); }
+      const g = getJ('groups', hit.gid), def = g && g.def && getJ('defs', g.def);
+      if (!g || sitBlock(def)) return send(res, 409, { error: 'This assessment is not ready. Tell your tutor.' });
+      if (parts[1] === 'open') return send(res, 200, { ok: true, title: def.name, group: g.name, sitting: hit.s.ph, parts: paperFor(def) });
+      if (parts[1] === 'submit') {
+        const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (name.length < 2) return send(res, 400, { error: 'Please enter your full name.' });
+        const ph = hit.s.ph === 'end' ? 'end' : 'start', area = g.area || '';
+        const marksAll = q.listDocs.all('marks').map(r => ({ id: r.id, d: JSON.parse(r.data) })).filter(r => r.d.groupId === hit.gid);
+        const k = nameKey(name); let mine = marksAll.find(r => nameKey(r.d.name) === k);
+        if (!mine && marksAll.length) return send(res, 404, { error: 'We could not find that name on your class list. Check the spelling, or ask your tutor.' });
+        if (mine && completeFor(mine.d[ph], def)) return send(res, 409, { error: 'Answers for this name are already in. If you need to sit it again, ask your tutor.' });
+        const ans = {}, rec = { at: Date.now(), auto: true }, got = [];
+        def.parts.forEach((p, pi) => {
+          const c = p.c || LETTERS[pi], a = Array.isArray((b.answers || {})[c]) ? b.answers[c] : [];
+          ans[c] = p.qs.map((x, i) => { const v = String(a[i] == null ? '' : a[i]).slice(0, 40).trim(); return x.ty === 'mc' ? (/^[a-f]$/.test(v) ? v : '') : v; });
+          rec[c] = p.qs.map((x, i) => scoreItem(x, ans[c][i])); got.push({ l: p.l || ('Part ' + c), got: rec[c].reduce((m, v) => m + v, 0), n: p.qs.length });
+        });
+        const id = mine ? mine.id : 'r_' + crypto.randomBytes(8).toString('hex'), nm = mine ? mine.d.name : name;
+        const rr = getJ('responses', id) || {}, rd = merge(rr, { name: nm, groupId: hit.gid, area, [ph]: { at: Date.now(), answers: ans, online: true } });
+        const mm = merge(mine ? mine.d : {}, { name: nm, groupId: hit.gid, area, [ph]: rec });
+        db.exec('BEGIN'); try { q.putDoc.run('responses', id, JSON.stringify(rd), Date.now()); q.putDoc.run('marks', id, JSON.stringify(mm), Date.now()); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+        announce('responses'); announce('marks');
+        return send(res, 200, { ok: true, name: nm, score: got.reduce((m, x) => m + x.got, 0), total: got.reduce((m, x) => m + x.n, 0), parts: got });
+      }
+      return send(res, 404, { error: 'Not found.' });
+    }
     if (!user) return send(res, 401, { error: 'Sign in first.' });
 
     if (parts[0] === 'password' && req.method === 'POST') {
@@ -214,6 +418,49 @@ const server = http.createServer(async (req, res) => {
       if (!validPw(b.password)) return send(res, 400, { error: 'New password must be at least 10 characters.' });
       const salt = newSalt(); q.setPw.run(salt, hashPw(b.password, salt), u.id); audit(u.email, 'password changed');
       return send(res, 200, { ok: true });
+    }
+
+
+    /* ----- staff: open and close a sitting; generate questions from a scheme of work ----- */
+    if (parts[0] === 'sitting' && req.method === 'POST') {
+      if (user.level < 2) return send(res, 403, { error: 'Not allowed.' });
+      const b = await body(req), g = getJ('groups', String(b.gid || ''));
+      if (!g || !(user.owner || g.tutorEmail === user.email)) return send(res, 403, { error: 'That is not your group.' });
+      if (parts[1] === 'close') { const s = sitDoc(b.gid); if (s) { s.open = false; q.putDoc.run('sits', b.gid, JSON.stringify(s), Date.now()); announce('sits'); } return send(res, 200, { ok: true }); }
+      if (parts[1] === 'open') {
+        const def = g.def && getJ('defs', g.def); if (!def) return send(res, 409, { error: 'This group uses the built-in Starting Point Assessment, which is on paper. Online sitting works with assessments you build or generate.' });
+        const why = sitBlock(def); if (why) return send(res, 409, { error: why });
+        const ph = b.ph === 'end' ? 'end' : 'start'; let code, tries = 0;
+        do { code = Array.from({ length: 6 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join(''); } while (findSit(code) && ++tries < 20);
+        q.putDoc.run('sits', b.gid, JSON.stringify({ open: true, code, ph, at: Date.now(), by: user.email, def: g.def }), Date.now());
+        audit(user.email, 'opened sitting ' + b.gid); announce('sits'); return send(res, 200, { ok: true, code });
+      }
+    }
+    if (parts[0] === 'gen' && req.method === 'POST') {
+      if (user.level < 2) return send(res, 403, { error: 'Not allowed.' });
+      if (!AI_KEY) return send(res, 503, { error: 'The question generator is not switched on yet. The Head of Department needs to add the AI key in Render.' });
+      if (!genAllowed(user.email)) return send(res, 429, { error: 'That is plenty for one hour. Try again later.' });
+      const b = await body(req, 14e6);
+      let file = '(pasted text)', content;
+      const brief = 'Course and level: ' + String(b.level || 'not given').slice(0, 200) + '\nTerm or focus: ' + String(b.focus || 'whole scheme').slice(0, 200);
+      try {
+        if (b.file && b.file.data) {
+          file = String(b.file.name || 'file').slice(0, 100); const r = readScheme(b.file);
+          content = r.pdf ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: r.pdf.toString('base64') } }, { type: 'text', text: brief + '\n\nThe scheme of work is the attached PDF.' }]
+            : [{ type: 'text', text: brief + '\n\nScheme of work:\n\n' + r.text.slice(0, 80000) }];
+          if (r.text !== undefined && r.text.replace(/\s/g, '').length < 150) throw Object.assign(new Error('There is almost no text in that file. Try a different copy, or paste the text in.'), { plain: true });
+        } else {
+          const t = String(b.text || ''); if (t.replace(/\s/g, '').length < 150) throw Object.assign(new Error('Add your scheme of work: choose a file, or paste at least a few lines of it.'), { plain: true });
+          content = [{ type: 'text', text: brief + '\n\nScheme of work:\n\n' + t.slice(0, 80000) }];
+        }
+        const draft = cleanGen(await askClaude(content), { name: String(b.name || '').trim(), level: String(b.level || '').trim(), file, by: user.email });
+        const h = genUse.get(user.email) || []; h.push(Date.now()); genUse.set(user.email, h);
+        audit(user.email, 'generated questions from ' + file);
+        return send(res, 200, { ok: true, def: draft });
+      } catch (e) {
+        if (e.plain) return send(res, 400, { error: e.message });
+        console.error('gen failed', e.message); return send(res, 502, { error: 'Something went wrong making the questions. Try again.' });
+      }
     }
 
     if (parts[0] === 'events') {
