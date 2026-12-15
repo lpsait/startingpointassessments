@@ -11,7 +11,9 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SESSION_HOURS = +process.env.SESSION_HOURS || 10;
-const PUBLIC = path.join(__dirname, 'public');
+/* Works with a public/ folder, or with index.html and admin.html next to this file. */
+const FLAT = !fs.existsSync(path.join(__dirname, 'public'));
+const PUBLIC = FLAT ? __dirname : path.join(__dirname, 'public');
 fs.mkdirSync(path.join(DATA_DIR, 'backups'), { recursive: true });
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'assessments.sqlite'));
@@ -121,6 +123,7 @@ const cache = new Map();
 function staticFile(req, res, name) {
   let ent = cache.get(name);
   if (!ent) {
+    if (FLAT && name !== 'index.html' && name !== 'admin.html') return false;
     const f = path.join(PUBLIC, name);
     if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return false;
     const raw = fs.readFileSync(f);
