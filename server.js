@@ -255,16 +255,22 @@ Rules:
 - In "link", say which topic, week or learning outcome from the scheme each question checks, so the tutor can trace it.
 Call save_assessment once with the result.`;
 async function askClaude(content) {
-  const r = await fetch(AI_URL, {
-    method: 'POST', signal: AbortSignal.timeout(170000),
-    headers: { 'content-type': 'application/json', 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: AI_MODEL, max_tokens: 8000, system: GEN_SYSTEM, tools: [GEN_TOOL], tool_choice: { type: 'tool', name: 'save_assessment' }, messages: [{ role: 'user', content }] })
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { console.error('AI error', r.status, JSON.stringify(j).slice(0, 300)); throw Object.assign(new Error(r.status === 401 ? 'The AI key is not accepted. Ask the Head of Department to check it.' : r.status === 429 ? 'The AI service is busy or the spending limit has been reached. Try again in a minute.' : 'The AI service could not make the questions just now. Try again.'), { plain: true }); }
-  const t = (j.content || []).find(c => c.type === 'tool_use');
-  if (!t || !t.input) throw Object.assign(new Error('The AI did not return questions. Try again.'), { plain: true });
-  return t.input;
+  /* This model does not accept a forced tool choice, so ask for the tool and retry once if it answers in plain text. */
+  let messages = [{ role: 'user', content }];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch(AI_URL, {
+      method: 'POST', signal: AbortSignal.timeout(170000),
+      headers: { 'content-type': 'application/json', 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: 12000, system: GEN_SYSTEM, tools: [GEN_TOOL], tool_choice: { type: 'auto' }, messages })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { console.error('AI error', r.status, JSON.stringify(j).slice(0, 400)); throw Object.assign(new Error(r.status === 401 ? 'The AI key is not accepted. Ask the Head of Department to check it.' : r.status === 429 ? 'The AI service is busy or the spending limit has been reached. Try again in a minute.' : 'The AI service could not make the questions just now. Try again.'), { plain: true }); }
+    const t = (j.content || []).find(c => c.type === 'tool_use' && c.name === 'save_assessment');
+    if (t && t.input && t.input.themes) return t.input;
+    console.error('AI gave no tool call', j.stop_reason);
+    messages = messages.concat([{ role: 'assistant', content: j.content && j.content.length ? j.content : [{ type: 'text', text: '...' }] }, { role: 'user', content: 'Now call save_assessment with the four themes and twenty questions.' }]);
+  }
+  throw Object.assign(new Error('The AI did not return questions. Try again.'), { plain: true });
 }
 function cleanGen(inp, meta) {
   const th = inp && inp.themes; if (!Array.isArray(th) || th.length !== 4) throw Object.assign(new Error('The AI returned the wrong number of themes. Try again.'), { plain: true });
