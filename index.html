@@ -36785,13 +36785,13 @@ async function saveDef(){
 /* ---------- head of department ---------- */
 function hAsObj(){if(S.hAs!=='sp'&&S.defs[S.hAs])return defAS(S.hAs,S.defs[S.hAs]);S.hAs='sp';return legacyAS(AREAS[0].key)}
 function hodGroups(){return Object.entries(S.groups).filter(([id,g])=>(S.hArea==='all'||g.area===S.hArea)&&(g.def||'sp')===S.hAs).sort((a,b)=>((area(a[1].area)||{}).name||'').localeCompare((area(b[1].area)||{}).name||'')||(a[1].name||'').localeCompare(b[1].name||''))}
-function renderHod(){
+function renderHodDetail(){
  const v=$('#bd-hod');const ph=S.hPhase,AS=hAsObj(),T=AS.total;
  const gs=hodGroups();
  const gids=gs.map(x=>x[0]);const all=scoresFor(gids,ph);
  const learners=gids.reduce((n,g)=>n+recs(g).length,0),expected=gs.reduce((n,x)=>n+(x[1].expected||0),0);
  const cnt=k=>all.filter(x=>bandKey(x.v,T)===k).length;
- let h=`<h2>Head of Department overview</h2><p><button class="btn alt" id="hlock">Lock dashboard</button></p>
+ let h=`<h2>Detail by assessment</h2><p><button class="btn alt" id="hover">Back to department overview</button> <button class="btn alt" id="hlock">Lock dashboard</button></p>
  <p><label for="hs" style="display:inline">Assessment </label><select id="hs" style="width:auto"><option value="sp">Starting Point Assessment</option>${Object.entries(S.defs).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||'')).map(([id,d])=>`<option value="${esc(id)}" ${S.hAs===id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></p>
  <p><button class="btn ${ph==='start'?'':'alt'}" data-hp="start">${phLab('start',AS)}</button> <button class="btn ${ph==='end'?'':'alt'}" data-hp="end">${phLab('end',AS)}</button></p>
  <p><label class="opt"><input type="checkbox" id="rnames" ${S.rNames?'checked':''}> Include learner names in the report</label> ${S.dl?'<button class="btn" id="rdoc">Download report (Word)</button> <button class="btn alt" id="rcsv">Download scores (CSV)</button>':''}</p><p><label for="ha" style="display:inline">Area </label><select id="ha" style="width:auto"><option value="all">All areas</option>${AREAS.map(a=>`<option value="${a.key}" ${S.hArea===a.key?'selected':''}>${esc(a.name)}</option>`).join('')}</select></p>
@@ -36803,7 +36803,7 @@ function renderHod(){
   return `<div class="card"><h3>${esc(g.name)}</h3><div class="key">${esc(a.name)} · ${esc(g.qual)} · ${esc(g.campus)} · Tutor: ${esc(g.tutor||'not set')} · ${rs.length} recorded${g.expected?' of '+g.expected+' expected':''}</div>${twoScalesPh(id,ph)}${partBars(sc)}${weakest(sc)}</div>`}).join(''):'<div class="callout">No groups for this assessment yet. Tutors add groups in the Tutor section.</div>');
  h+=accessHtml();
  v.innerHTML=h;wireAccess();
- $$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()});$('#ha').onchange=e=>{S.hArea=e.target.value;renderHod()};$('#hs').onchange=e=>{S.hAs=e.target.value;renderHod()};$('#rnames').onchange=e=>{S.rNames=e.target.checked};const rd=$('#rdoc');if(rd)rd.onclick=async()=>{rd.disabled=true;try{const b=await reportDocx();if(b)await saveFile((AS.legacy?'starting-point':AS.short)+'-report-'+S.hPhase+'-'+new Date().toISOString().slice(0,10)+'.docx',b)}catch(e){toast('Could not build the report: '+(e&&e.message||''))}rd.disabled=false};const rc=$('#rcsv');if(rc)rc.onclick=()=>saveFile((AS.legacy?'starting-point':AS.short)+'-scores-'+S.hPhase+'-'+new Date().toISOString().slice(0,10)+'.csv',new Blob([reportCsv()],{type:'text/csv'}))}
+ $('#hover').onclick=()=>{S.hView='over';renderHod()};$$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()});$('#ha').onchange=e=>{S.hArea=e.target.value;renderHod()};$('#hs').onchange=e=>{S.hAs=e.target.value;renderHod()};$('#rnames').onchange=e=>{S.rNames=e.target.checked};const rd=$('#rdoc');if(rd)rd.onclick=async()=>{rd.disabled=true;try{const b=await reportDocx();if(b)await saveFile((AS.legacy?'starting-point':AS.short)+'-report-'+S.hPhase+'-'+new Date().toISOString().slice(0,10)+'.docx',b)}catch(e){toast('Could not build the report: '+(e&&e.message||''))}rd.disabled=false};const rc=$('#rcsv');if(rc)rc.onclick=()=>saveFile((AS.legacy?'starting-point':AS.short)+'-scores-'+S.hPhase+'-'+new Date().toISOString().slice(0,10)+'.csv',new Blob([reportCsv()],{type:'text/csv'}))}
 const b64=u=>btoa(String.fromCharCode(...u)),unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function hashPw(pw,salt,it){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:it,hash:'SHA-256'},k,256)))}
 const LV={learner:{path:'gate/learner',name:'Learner access code',min:5,rem:false},tutor:{path:'access/tutorpw',name:'Tutor password',min:8,rem:true},hod:{path:'hod/config',name:'Head of Department password',min:10,rem:true}};
@@ -36845,6 +36845,55 @@ function wireAccess(){
  $$('#bd-hod [data-rm]').forEach(b=>b.onclick=()=>saveAccess(S.access.filter((_,i)=>i!==+b.dataset.rm)));
  $$('#bd-hod [data-pw]').forEach(b=>b.onclick=async()=>{const l=b.dataset.pw,inp=$('#pw_'+l),p=inp.value;if(p.length<LV[l].min){toast('Use at least '+LV[l].min+' characters.');return}try{await savePw(l,p);toast(LV[l].name+' saved.');renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}})}
 function twoScalesPh(id,ph){return ph==='start'?scale('Start of course',scoresFor([id],'start'))+(scoresFor([id],'end').length?`<p class="delta">End of term results are in. Switch to End of term to see them.</p>`:''):twoScales([id],'Group')}
+
+
+function renderHodOver(){
+ const v=$('#bd-hod'),ph=S.hPhase;
+ const rows=Object.entries(S.groups).map(([id,g])=>{const as=asFor(g);if(!as||!as.total)return null;
+  const sc=scoresFor([id],ph),rs=recs(id),T=as.total,m=sc.length?mean(sc.map(x=>x.v)):null;
+  const parts=sc.length?as.parts.map(p=>({s:p.s,pc:mean(sc.map(x=>sum(x.m[p.k])))/p.n})):[];
+  const cnt=k=>sc.filter(x=>bandKey(x.v,T)===k).length;
+  return{id,g,as,T,sc,n:sc.length,exp:Math.max(g.expected||0,rs.length),m,pc:m==null?null:m/T,parts,f:cnt('f'),d:cnt('d'),s:cnt('s'),
+   weak:parts.length?parts.slice().sort((a,b)=>a.pc-b.pc)[0]:null}}).filter(Boolean)
+  .sort((a,b)=>((area(a.g.area)||{}).name||'').localeCompare((area(b.g.area)||{}).name||'')||(a.g.name||'').localeCompare(b.g.name||''));
+ const pct=x=>x==null?'–':Math.round(x*100)+'%';
+ const bar=x=>x==null?'':`<span class="bar" style="display:block;min-width:70px"><i style="width:${Math.round(x*100)}%"></i></span>`;
+ const stk=r=>{const t=r.f+r.d+r.s;if(!t)return'<span class="key">not marked yet</span>';
+  const seg=(n,c,tc,l)=>n?`<span style="flex:${n};background:${c};color:${tc};text-align:center;padding:2px 0;font-weight:bold" title="${l}: ${n}">${n}</span>`:'';
+  return `<div style="display:flex;border:2px solid #111;min-width:110px">${seg(r.f,'#B84A00','#fff','Building foundations')}${seg(r.d,'#F0E442','#111','Developing')}${seg(r.s,'#005A8E','#fff','Secure')}</div>`};
+ const marked=rows.reduce((n,r)=>n+r.n,0),exp=rows.reduce((n,r)=>n+r.exp,0),allp=[].concat(...rows.map(r=>r.sc.map(x=>x.v/x.T)));
+ const fcount=rows.reduce((n,r)=>n+r.f,0);
+ let h=`<h2>Department overview</h2><p><button class="btn alt" id="hlock">Lock dashboard</button> <button class="btn alt" id="hdet">Detail by assessment, reports and tutor access</button></p>
+ <p><button class="btn ${ph==='start'?'':'alt'}" data-hp="start">First sitting</button> <button class="btn ${ph==='end'?'':'alt'}" data-hp="end">Second sitting</button></p>
+ <div class="kpis"><div class="kpi"><b>${rows.length}</b>groups</div><div class="kpi"><b>${marked}</b>learners marked${exp?` of ${exp}`:''}</div><div class="kpi"><b>${pct(allp.length?mean(allp):null)}</b>average score</div><div class="kpi"><b>${fcount}</b>building foundations</div></div>
+ <div class="legend"><span><i style="background:#B84A00"></i>Building foundations</span><span><i style="background:#F0E442"></i>Developing</span><span><i style="background:#005A8E"></i>Secure</span><span>The numbers show how many learners are in each band.</span></div>`;
+ if(!rows.length){v.innerHTML=h+'<div class="callout">No groups yet. Tutors add groups in the Tutor section.</div>'+accessHtml();wireAccess();$('#hdet').onclick=()=>{S.hView='detail';renderHod()};$$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()});return}
+ /* by area */
+ h+=`<h2>Area by area</h2><div style="overflow-x:auto"><table><tr><th>Area</th><th>Groups</th><th>Marked</th><th>Average</th><th></th><th>Learners by band</th><th>Weakest topic</th></tr>`+
+  AREAS.map(a=>{const rr=rows.filter(r=>r.g.area===a.key);if(!rr.length)return'';
+   const ps=[].concat(...rr.map(r=>r.sc.map(x=>x.v/x.T))),pc=ps.length?mean(ps):null,n=rr.reduce((k,r)=>k+r.n,0),ex=rr.reduce((k,r)=>k+r.exp,0);
+   const agg={f:rr.reduce((k,r)=>k+r.f,0),d:rr.reduce((k,r)=>k+r.d,0),s:rr.reduce((k,r)=>k+r.s,0)};
+   const wk=[].concat(...rr.map(r=>r.parts.map(p=>Object.assign({as:r.as.name},p)))).sort((x,y)=>x.pc-y.pc)[0];
+   return `<tr><td><b>${esc(a.name)}</b></td><td>${rr.length}</td><td>${n} of ${ex}</td><td><b>${pct(pc)}</b></td><td>${bar(pc)}</td><td>${stk(agg)}</td><td>${wk?esc(wk.s)+' ('+pct(wk.pc)+')<br><span class="key">'+esc(wk.as)+'</span>':'–'}</td></tr>`}).join('')+`</table></div>`;
+ /* by group */
+ h+=`<h2>Every group</h2><div style="overflow-x:auto"><table><tr><th>Group</th><th>Tutor</th><th>Assessment</th><th>Marked</th><th>Average</th><th></th><th>Learners by band</th><th>Weakest topic</th></tr>`+
+  rows.map(r=>`<tr><td><b>${esc(r.g.name)}</b><br><span class="key">${esc((area(r.g.area)||{}).name)}</span></td><td>${esc(r.g.tutor||'not set')}</td><td>${esc(r.as.name)}</td><td>${r.n} of ${r.exp||'?'}</td><td><b>${pct(r.pc)}</b></td><td>${bar(r.pc)}</td><td>${stk(r)}</td><td>${r.weak?esc(r.weak.s)+' ('+pct(r.weak.pc)+')':'–'}</td></tr>`).join('')+`</table></div>`;
+ /* skills gaps */
+ const gaps=[].concat(...rows.map(r=>r.parts.map(p=>({s:p.s,pc:p.pc,as:r.as.name,gn:r.g.name})))).sort((a,b)=>a.pc-b.pc).slice(0,6);
+ const qs=[].concat(...rows.filter(r=>r.n>=3).map(r=>weakItems(r.sc).map(i=>Object.assign({gn:r.g.name,as:r.as.name},i)))).sort((a,b)=>a.p-b.p).slice(0,6);
+ h+=`<h2>Skills gaps</h2>`;
+ h+=gaps.length?`<h3>Lowest-scoring topics</h3><div style="overflow-x:auto"><table><tr><th>Topic</th><th>Group</th><th>Assessment</th><th>Score</th><th></th></tr>${gaps.map(g=>`<tr><td><b>${esc(g.s)}</b></td><td>${esc(g.gn)}</td><td>${esc(g.as)}</td><td><b>${pct(g.pc)}</b></td><td>${bar(g.pc)}</td></tr>`).join('')}</table></div>`:'<div class="callout">Gaps will appear here once learners are marked.</div>';
+ if(qs.length)h+=`<h3>Questions learners found hardest</h3><div style="overflow-x:auto"><table><tr><th>Question</th><th>Group</th><th>Correct</th></tr>${qs.map(q=>`<tr><td><b>${esc(q.l)}</b> ${esc(q.t.length>120?q.t.slice(0,117)+'…':q.t)}</td><td>${esc(q.gn)}</td><td><b>${Math.round(q.p*100)}%</b></td></tr>`).join('')}</table></div>`;
+ /* support and chasing */
+ const need=[].concat(...rows.map(r=>r.sc.filter(x=>bandKey(x.v,x.T)==='f').map(x=>({n:x.name,v:x.v,T:x.T,g:r.g.name,t:r.g.tutor})))).sort((a,b)=>a.v/a.T-b.v/b.T);
+ h+=`<h2>Learners to support first</h2>`+(need.length?`<p>${need.length} learner${need.length===1?'':'s'} in the building foundations band. Lowest ${Math.min(need.length,15)} shown. Only you can see this.</p><div style="overflow-x:auto"><table><tr><th>Learner</th><th>Group</th><th>Tutor</th><th>Score</th></tr>${need.slice(0,15).map(x=>`<tr><td>${esc(x.n)}</td><td>${esc(x.g)}</td><td>${esc(x.t||'')}</td><td><b>${x.v}</b> / ${x.T}</td></tr>`).join('')}</table></div>`:'<div class="callout">No learners are in the building foundations band.</div>');
+ const chase=rows.filter(r=>r.exp&&r.n<r.exp);
+ h+=`<h2>Marks still to enter</h2>`+(chase.length?`<div style="overflow-x:auto"><table><tr><th>Group</th><th>Tutor</th><th>Marked</th><th>Still to do</th></tr>${chase.map(r=>`<tr><td>${esc(r.g.name)}</td><td>${esc(r.g.tutor||'not set')}</td><td>${r.n} of ${r.exp}</td><td><b>${r.exp-r.n}</b></td></tr>`).join('')}</table></div>`:'<div class="callout">Every expected learner is marked.</div>');
+ h+=accessHtml();
+ v.innerHTML=h;wireAccess();
+ $('#hdet').onclick=()=>{S.hView='detail';renderHod()};
+ $$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()})}
+function renderHod(){if(S.hView==='detail')renderHodDetail();else renderHodOver()}
 
 /* ---------- reports ---------- */
 async function saveFile(name,data){try{await S.dl.save({filename:name,data});toast('File ready.')}catch(e){if(!e||e.code!=='declined')toast('Could not save the file: '+(e&&e.message||'try again'))}}
