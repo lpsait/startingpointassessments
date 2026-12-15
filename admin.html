@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin: Starting Point Assessments</title>
+<style>
+body{margin:0;font:16px/1.45 Arial,Helvetica,sans-serif;color:#1d1f2b;background:#fff}
+main{max-width:860px;margin:0 auto;padding:20px}
+h1{color:#7A2A68;margin:0 0 4px}h2{color:#7A2A68;margin-top:30px}
+table{border-collapse:collapse;width:100%}th{background:#7A2A68;color:#fff;text-align:left}th,td{padding:8px;border:1px solid #6b7078}
+button,.btn{font:inherit;padding:8px 14px;border:2px solid #7A2A68;background:#7A2A68;color:#fff;border-radius:6px;cursor:pointer;text-decoration:none;display:inline-block}
+button.alt{background:#fff;color:#7A2A68}
+input{padding:8px;font-size:16px;border:2px solid #6b7078;border-radius:6px}
+.msg{margin:12px 0;padding:10px;border:2px solid #005A8E;border-radius:6px;background:#eef6fb;display:none}
+.warn{border-color:#B84A00;background:#fff4ec}
+</style></head><body><main>
+<h1>Admin</h1><p><a href="/">Back to the assessments</a></p>
+<div class="msg" id="m" role="status"></div>
+<h2>Accounts</h2>
+<p>Tutors create their own account on the sign-in page, after you add their email under Head of Department, then Tutor access. Here you can reset a password or remove an account.</p>
+<div id="users">Loading…</div>
+<h2>Reset a tutor's password</h2>
+<p><label for="re">Email</label><br><input id="re" type="email"> <label for="rp">New password (10+ characters)</label> <input id="rp" type="text"> <button id="rb">Reset password</button></p>
+<h2>Forgotten your Head of Department dashboard password?</h2>
+<p>This clears the dashboard lock so you can set a new one. It does not delete any results.</p>
+<p><button class="alt" id="rd">Clear dashboard password</button></p>
+<h2>Backups</h2>
+<p>The server keeps a copy every day (last 30). Download a copy to keep somewhere safe, for example your college OneDrive.</p>
+<p><a class="btn" href="/api/admin/backup">Download full backup</a> <a class="btn alt" style="color:#7A2A68" href="/api/admin/export">Download as JSON</a></p>
+<h2>Restore or move data</h2>
+<div class="msg warn" style="display:block">Restoring replaces documents with the same name. Use it only with a JSON file downloaded from this admin page, or the migration file you were given.</div>
+<p><input type="file" id="rf" accept=".json"> <button id="ri">Import</button></p>
+</main>
+<script>
+const H={'X-Requested-With':'sp','Content-Type':'application/json'};
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:H,body:b===undefined?undefined:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('Problem '+r.status));return j}
+const $=s=>document.querySelector(s),E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say=(t,w)=>{const m=$('#m');m.textContent=t;m.className='msg'+(w?' warn':'');m.style.display='block';scrollTo(0,0)};
+async function load(){try{const j=await api('GET','/api/admin/users');
+ $('#users').innerHTML='<table><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr>'+j.users.map(u=>`<tr><td>${E(u.name||'')}</td><td>${E(u.email)}</td><td>${u.is_owner?'Head of Department':(u.listed?'Tutor':'Not on tutor list (no access)')}</td><td>${u.is_owner?'':`<button class="alt" data-rm="${E(u.email)}">Remove account</button>`}</td></tr>`).join('')+'</table>';
+ document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove the account for '+b.dataset.rm+'? Their groups and marks are kept.'))return;try{await api('POST','/api/admin/remove',{email:b.dataset.rm});say('Account removed.');load()}catch(e){say(e.message,1)}})}
+ catch(e){$('#users').textContent='Only the Head of Department can open this page. '+e.message}}
+$('#rb').onclick=async()=>{try{await api('POST','/api/admin/reset',{email:$('#re').value.trim(),password:$('#rp').value});say('Password reset. Tell them the new password and ask them to change it.');$('#rp').value=''}catch(e){say(e.message,1)}};
+$('#rd').onclick=async()=>{if(!confirm('Clear the dashboard password?'))return;try{await api('POST','/api/admin/reset-dashboard',{});say('Cleared. Open the Head of Department tab and set a new password.')}catch(e){say(e.message,1)}};
+$('#ri').onclick=async()=>{const f=$('#rf').files[0];if(!f)return say('Choose a file first.',1);if(!confirm('Import this file now?'))return;try{const j=await api('POST','/api/admin/import',JSON.parse(await f.text()));say('Imported '+j.imported+' items.')}catch(e){say(e.message,1)}};
+load();
+</script></body></html>

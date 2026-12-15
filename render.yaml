@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: starting-point-assessments
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SETUP_KEY
+        sync: false
+      - key: COOKIE_SECURE
+        value: "1"

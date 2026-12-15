@@ -1,0 +1,8 @@
+{
+  "name": "starting-point-assessments",
+  "version": "1.0.0",
+  "description": "Starting Point Assessments for EKC Broadstairs College (standalone)",
+  "private": true,
+  "engines": { "node": ">=22.5" },
+  "scripts": { "start": "node --no-warnings server.js", "test": "node --no-warnings test/run.js" }
+}
