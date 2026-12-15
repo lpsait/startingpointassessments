@@ -259,26 +259,38 @@ Rules:
 - Do not include any learner or staff names.
 - In "link", say which topic, week or learning outcome from the scheme each question checks, so the tutor can trace it.
 Call save_assessment once with the result.`;
-async function askClaude(content) {
+async function askClaude(content, o = {}) {
+  const tool = o.tool || GEN_TOOL, system = o.system || GEN_SYSTEM, accept = o.accept || (i => i && i.themes), maxTok = o.maxTok || 12000, again = o.again || 'Now call save_assessment with the four themes and twenty questions.', total = o.timeout || AI_TIMEOUT;
   /* This model does not accept a forced tool choice, so ask for the tool and retry once if it answers in plain text. */
   let messages = [{ role: 'user', content }];
-  const deadline = Date.now() + AI_TIMEOUT;
+  const deadline = Date.now() + total;
   for (let attempt = 0; attempt < 2; attempt++) {
     const left = deadline - Date.now(); if (left < 5000) break;
     const r = await fetch(AI_URL, {
       method: 'POST', signal: AbortSignal.timeout(left),
       headers: { 'content-type': 'application/json', 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: AI_MODEL, max_tokens: 12000, system: GEN_SYSTEM, tools: [GEN_TOOL], tool_choice: { type: 'auto' }, messages })
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTok, system, tools: [tool], tool_choice: { type: 'auto' }, messages })
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { console.error('AI error', r.status, JSON.stringify(j).slice(0, 400)); throw Object.assign(new Error(r.status === 401 ? 'The AI key is not accepted. Ask the Head of Department to check it.' : r.status === 429 ? 'The AI service is busy or the spending limit has been reached. Try again in a minute.' : 'The AI service could not make the questions just now. Try again.'), { plain: true }); }
-    const t = (j.content || []).find(c => c.type === 'tool_use' && c.name === 'save_assessment');
+    const t = (j.content || []).find(c => c.type === 'tool_use' && c.name === tool.name);
     if (t && typeof t.input === 'string') { try { t.input = JSON.parse(t.input); } catch (e) {} }
-    if (t && t.input && t.input.themes) return t.input;
+    if (t && accept(t.input)) return t.input;
     console.error('AI gave no tool call', j.stop_reason);
-    messages = messages.concat([{ role: 'assistant', content: j.content && j.content.length ? j.content : [{ type: 'text', text: '...' }] }, { role: 'user', content: 'Now call save_assessment with the four themes and twenty questions.' }]);
+    messages = messages.concat([{ role: 'assistant', content: j.content && j.content.length ? j.content : [{ type: 'text', text: '...' }] }, { role: 'user', content: again }]);
   }
   throw Object.assign(new Error(Date.now() >= deadline - 5000 ? 'The AI took too long. Try again, or use a shorter scheme of work.' : 'The AI did not return questions. Try again.'), { plain: true });
+}
+const VERIFY_TOOL = { name: 'answer_all', description: 'Record the answer you believe is correct for every question, in order.',
+  input_schema: { type: 'object', required: ['answers'], properties: { answers: { type: 'array', minItems: 20, maxItems: 20, items: { type: 'string', enum: ['a', 'b', 'c', 'd'] }, description: 'One letter per question, in the order given.' } } } };
+const VERIFY_SYSTEM = `You are a subject expert checking a practice assessment. Using the scheme of work supplied and your own subject knowledge, choose the single best answer to every question. You are not told which answers the author intended. Be careful and literal: pick what is actually correct. Call answer_all once with one letter per question in order.`;
+/* A second, independent AI pass: answer every question blind and flag any where it disagrees with the key. Never blocks generation. */
+async function checkKeys(content, def) {
+  const qs = def.parts.flatMap(p => p.qs), L = 'abcd';
+  const list = qs.map((x, i) => (i + 1) + '. ' + x.t + '\n' + x.opts.map((o, j) => '   (' + L[j] + ') ' + o).join('\n')).join('\n\n');
+  const r = await askClaude(content.concat([{ type: 'text', text: 'Here are the ' + qs.length + ' questions to answer:\n\n' + list }]), { tool: VERIFY_TOOL, system: VERIFY_SYSTEM, accept: i => i && Array.isArray(i.answers) && i.answers.length === qs.length, maxTok: 1500, again: 'Now call answer_all with one letter per question.', timeout: 60000 });
+  let flagged = 0; qs.forEach((x, i) => { if (String(r.answers[i]).toLowerCase() !== x.kl) { x.flag = true; flagged++; } });
+  return flagged;
 }
 function cleanGen(inp, meta) {
   const th = inp && inp.themes; if (!Array.isArray(th) || th.length !== 4) throw Object.assign(new Error('The AI returned the wrong number of themes. Try again.'), { plain: true });
@@ -331,7 +343,17 @@ function findSit(code) {
 const sitBlock = def => { /* why this assessment cannot be sat online, or null */
   if (!def || !Array.isArray(def.parts) || !def.parts.length) return 'This assessment has no questions.';
   if (def.status === 'draft') return 'The questions have not been approved yet. Open the assessment, check the questions and tick the approval box, then save.';
-  for (const p of def.parts) for (const x of (p.qs || [])) if (x.ty !== 'mc' && x.ty !== 'num') return 'Online sitting only works when every question is multiple choice or a number answer. This assessment has written or practical questions.';
+  for (let pi = 0; pi < def.parts.length; pi++) { const p = def.parts[pi]; if (!Array.isArray(p.qs) || !p.qs.length) return 'Part ' + (p.c || LETTERS[pi]) + ' has no questions.';
+    for (let i = 0; i < p.qs.length; i++) { const x = p.qs[i], lab = (p.c || LETTERS[pi]) + (i + 1);
+      if (x.ty !== 'mc' && x.ty !== 'num') return 'Online sitting only works when every question is multiple choice or a number answer. Question ' + lab + ' is written or practical.';
+      if (!String(x.t || '').trim()) return 'Question ' + lab + ' has no question text.';
+      if (x.ty === 'mc') {
+        const o = Array.isArray(x.opts) ? x.opts.map(v => String(v == null ? '' : v).trim()) : [];
+        if (o.length < 2 || o.length > 6 || o.some(v => !v)) return 'Question ' + lab + ' needs 2 to 6 answer options, none of them blank.';
+        if (new Set(o.map(v => v.toLowerCase())).size !== o.length) return 'Question ' + lab + ' has two answer options with the same wording. Change one so only one is right.';
+        if (!/^[a-f]$/.test(x.kl || '') || 'abcdef'.indexOf(x.kl) >= o.length) return 'Question ' + lab + ' has no correct answer chosen.';
+      } else if (typeof x.n !== 'number' || !isFinite(x.n)) return 'Question ' + lab + ' has no correct number set.';
+    } }
   return null;
 };
 const paperFor = def => def.parts.map((p, pi) => ({ c: p.c || LETTERS[pi], l: p.l || '', note: p.note || '', items: p.qs.map(x => x.ty === 'mc' ? { t: x.t, ty: 'mc', opts: (x.opts || []).map((o, j) => '(' + LETTERS[j].toLowerCase() + ') ' + o) } : { t: x.t, ty: 'num' }) }));
@@ -412,7 +434,7 @@ const server = http.createServer(async (req, res) => {
       const ip = ipOf(req); if (sitLocked(ip)) return send(res, 429, { error: 'Too many wrong codes from this network. Wait 15 minutes, or ask your tutor.' });
       const b = await body(req), hit = findSit(b.code);
       if (!hit) { sitFail(ip); return send(res, 404, { error: 'That code is not open. Check it with your tutor.' }); }
-      const g = getJ('groups', hit.gid), def = g && g.def && getJ('defs', g.def);
+      const g = getJ('groups', hit.gid), def = hit.s.snap || (g && g.def && getJ('defs', g.def));
       if (!g || sitBlock(def)) return send(res, 409, { error: 'This assessment is not ready. Tell your tutor.' });
       if (parts[1] === 'open') return send(res, 200, { ok: true, title: def.name, group: g.name, sitting: hit.s.ph, parts: paperFor(def) });
       if (parts[1] === 'submit') {
@@ -461,7 +483,7 @@ const server = http.createServer(async (req, res) => {
         const why = sitBlock(def); if (why) return send(res, 409, { error: why });
         const ph = b.ph === 'end' ? 'end' : 'start'; let code, tries = 0;
         do { code = Array.from({ length: 6 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join(''); } while (findSit(code) && ++tries < 20);
-        q.putDoc.run('sits', b.gid, JSON.stringify({ open: true, code, ph, at: Date.now(), by: user.email, def: g.def }), Date.now());
+        q.putDoc.run('sits', b.gid, JSON.stringify({ open: true, code, ph, at: Date.now(), by: user.email, def: g.def, snap: def }), Date.now()); /* the paper and key are frozen here: later edits cannot change what learners see or how it is marked */
         audit(user.email, 'opened sitting ' + b.gid); announce('sits'); return send(res, 200, { ok: true, code });
       }
     }
@@ -483,6 +505,7 @@ const server = http.createServer(async (req, res) => {
           content = [{ type: 'text', text: brief + '\n\nScheme of work:\n\n' + t.slice(0, 80000) }];
         }
         const draft = cleanGen(await askClaude(content), { name: String(b.name || '').trim(), level: String(b.level || '').trim(), file, by: user.email, period: per.label });
+        try { draft.gen.flagged = await checkKeys(content, draft); draft.gen.checked = true; } catch (e) { console.error('key check skipped:', e.message); draft.gen.checked = false; }
         const h = genUse.get(user.email) || []; h.push(Date.now()); genUse.set(user.email, h);
         audit(user.email, 'generated questions from ' + file);
         return send(res, 200, { ok: true, def: draft });

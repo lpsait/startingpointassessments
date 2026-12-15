@@ -39039,7 +39039,7 @@ function sitPanel(gid,g,as,ph,rs){
  <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center"><div style="background:#fff;padding:8px;border:2px solid #111;line-height:0;width:170px;height:170px" role="img" aria-label="QR code for the class link">${qrSvg(url)}</div>
  <div style="flex:1;min-width:230px"><p style="margin-top:0">Learners <b>scan the QR code</b> with their phone camera. It opens the paper with the code already filled in, so they only type their name.</p><p>Or they go to <b>${esc(location.origin)}/sit</b> and type:</p><p style="font-size:44px;letter-spacing:6px;font-weight:bold;margin:.1em 0">${esc(sit.code)}</p></div></div>
  <p><button class="btn" id="sboard">Show on the board</button> <button class="btn alt" id="scopy">Copy link to paste in Teams</button></p>
- <p><b>${scoresFor([gid],sit.ph).length} of ${g.expected||rs.length||'?'}</b> submitted so far. Each learner sees only their own score. The code stops working after 12 hours, or when you close it.</p><p><button class="btn alt" id="sclose">Close the sitting</button></p></div>`}
+ <p><b>${scoresFor([gid],sit.ph).length} of ${g.expected||rs.length||'?'}</b> submitted so far. Each learner sees only their own score. The code stops working after 12 hours, or when you close it.</p><p class="key">The questions and answers are locked in now. If you edit the assessment later, close this sitting and open a new one for the changes to apply.</p><p><button class="btn alt" id="sclose">Close the sitting</button></p></div>`}
  return `<div class="card"><h3>Online sitting</h3><p>Learners type a class code on their own phone or a college computer, answer the questions and are marked straight away. Results appear here and in your Head of Department's overview. For a name to be accepted, add your class list first.</p><p><button class="btn" id="sopen">Open online sitting (${esc(phLab(ph,as).toLowerCase())})</button></p></div>`}
 function wireSit(gid,ph){
  const o=$('#sopen'),c=$('#sclose'),bd=$('#sboard'),cp=$('#scopy'),sit=(S.sits||{})[gid];
@@ -39049,7 +39049,7 @@ function wireSit(gid,ph){
  if(c)c.onclick=async()=>{c.disabled=true;try{await apiPost('sitting/close',{gid});S.sits[gid]=Object.assign({},S.sits[gid],{open:false});renderTutor()}catch(e){toast(e.message);c.disabled=false}}}
 
 const newQ=ty=>({t:'',ty:ty||'sa',optsText:'',kl:'a',ans:'',n:'',tol:'0.5'});
-const toDraft=d=>({name:d.name||'',desc:d.desc||'',gen:d.gen||null,approved:d.status!=='draft',parts:(d.parts||[]).map(p=>({c:p.c||'',l:p.l||'',note:p.note||'',qs:(p.qs||[]).map(q=>({t:q.t||'',ty:q.ty||'sa',optsText:(q.opts||[]).join('\n'),kl:q.kl||'a',ans:q.ans||'',n:q.n==null?'':String(q.n),tol:q.tol==null?'0.5':String(q.tol),link:q.link||''}))}))});
+const toDraft=d=>({name:d.name||'',desc:d.desc||'',gen:d.gen||null,approved:d.status!=='draft',parts:(d.parts||[]).map(p=>({c:p.c||'',l:p.l||'',note:p.note||'',qs:(p.qs||[]).map(q=>({t:q.t||'',ty:q.ty||'sa',optsText:(q.opts||[]).join('\n'),kl:q.kl||'a',ans:q.ans||'',n:q.n==null?'':String(q.n),tol:q.tol==null?'0.5':String(q.tol),link:q.link||'',flag:!!q.flag}))}))});
 function openEditor(id,copyOf){
  if(S.demo)return;
  if(id){const d=S.defs[id];if(!d||!canEditDef(d)){toast('Only the person who made it, or the Head of Department, can edit this. Use Copy to make your own version.');return}
@@ -39067,12 +39067,12 @@ function renderEditor(){
   else if(q.ty==='num')extra=`<div class="row"><div><label>Correct number</label><input data-f="n" inputmode="decimal" value="${esc(q.n)}" placeholder="e.g. 10"></div><div><label>Accept within (%)</label><input data-f="tol" inputmode="decimal" value="${esc(q.tol)}"></div></div><label>Model answer shown to the marker</label><input data-f="ans" value="${esc(q.ans)}" placeholder="e.g. (450 + 50) / 50 = 10 : 1">`;
   else extra=`<label>${q.ty==='prac'?'What the tutor looks for (optional)':'Model answer (what to accept)'}</label><textarea data-f="ans" rows="2">${esc(q.ans)}</textarea>`;
   return `<div class="qed" data-pi="${pi}" data-qi="${qi}"><div class="row"><div><label><b>${code}</b> Question type</label><select data-f="ty" ${L?'disabled':''}>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}"${q.ty===k?' selected':''}>${v}</option>`).join('')}</select></div></div>
-  <label>${q.ty==='prac'?'The practical task or criterion':'Question'}</label><textarea data-f="t" rows="2">${esc(q.t)}</textarea>${extra}${d.gen?`<label>Where this comes from in the scheme (for your records)</label><input data-f="link" value="${esc(q.link||'')}">`:''}
+  <label>${q.ty==='prac'?'The practical task or criterion':'Question'}</label><textarea data-f="t" rows="2">${esc(q.t)}</textarea>${extra}${d.gen?`<label>Where this comes from in the scheme (for your records)</label><input data-f="link" value="${esc(q.link||'')}">`:''}${q.flag?`<div class="callout warn" role="alert"><b>CHECK THIS ONE.</b> A second AI check chose a different answer from the one marked correct. Work out which is right, change the Correct option if needed, then press the button.<br><button class="btn alt sm" data-flagok="1" type="button">I have checked it: the marked answer is right</button></div>`:''}
   ${L?'':`<p class="bar2"><button class="btn alt sm" data-act="qup">Move up</button><button class="btn alt sm" data-act="qdn">Move down</button><button class="btn alt sm" data-act="qrm">Remove question</button></p>`}</div>`};
  box.innerHTML=`<div class="card"><h3>${E.id?'Edit assessment':'New assessment'}</h3>
  ${L?'<div class="callout warn">Groups are already using this assessment, so you can fix wording, answers and options, but you cannot add, remove or reorder questions or parts, change a question type, or change the number of options. Use Copy to make a new version instead.</div>':'<div class="callout">Add your parts and questions. Every question is worth 1 mark. You can add a part for each topic or unit.</div>'}
  <div class="row"><div><label for="edn">Assessment name</label><input id="edn" data-top="name" value="${esc(d.name)}" placeholder="e.g. Quick Fire: Engine systems"></div><div><label for="edd">Short description (optional)</label><input id="edd" data-top="desc" value="${esc(d.desc)}" placeholder="e.g. IMI LV02.1 and LV02.2"></div></div>
- <p class="key"><b>${total}</b> question${total===1?'':'s'}, <b>${total}</b> mark${total===1?'':'s'} in all.</p>${d.gen?`<div class="callout warn"><b>Draft made by AI from ${esc(d.gen.file)}.</b>${d.gen.period?` Period: ${esc(d.gen.period)}.`:''}${d.gen.covers?` Covers: ${esc(d.gen.covers)}.`:''}${d.gen.notes?`<br><b>Check this:</b> ${esc(d.gen.notes)}<br>`:''} Read every question and check the answer is right. Edit anything that is wrong. Learners cannot sit it until you tick the approval box at the bottom and save.</div>`:''}
+ <p class="key"><b>${total}</b> question${total===1?'':'s'}, <b>${total}</b> mark${total===1?'':'s'} in all.</p>${d.gen?`<div class="callout warn"><b>Draft made by AI from ${esc(d.gen.file)}.</b>${d.gen.period?` Period: ${esc(d.gen.period)}.`:''}${d.gen.covers?` Covers: ${esc(d.gen.covers)}.`:''}${d.gen.notes?`<br><b>Check this:</b> ${esc(d.gen.notes)}<br>`:''}${(()=>{const n=d.parts.reduce((m,p)=>m+p.qs.filter(q=>q.flag).length,0);return d.gen.checked===false?'<br><b>The automatic answer double-check did not run this time, so check every answer yourself.</b><br>':n?`<br><b>Answer double-check:</b> ${n} question${n===1?'':'s'} marked CHECK THIS ONE below. A second AI check picked a different answer. Sort these before you approve.<br>`:'<br>Answer double-check: a second AI check agreed with every answer. You still need to read them.<br>'})()} Read every question and check the answer is right. Edit anything that is wrong. Learners cannot sit it until you tick the approval box at the bottom and save.</div>`:''}
  ${d.parts.map((p,pi)=>`<div class="card" data-pi="${pi}"><h3>Part ${p.c||LETTERS[pi]}</h3><div class="row"><div><label>Part title</label><input data-pf="l" value="${esc(p.l)}" placeholder="e.g. Lubrication"></div><div><label>Instructions for learners (optional)</label><input data-pf="note" value="${esc(p.note)}" placeholder="e.g. A calculator is allowed."></div></div>
   ${p.qs.map((q,qi)=>qh(p,pi,q,qi)).join('')}
   ${L?'':`<p class="bar2"><button class="btn alt sm" data-act="addq">Add a question</button>${d.parts.length>1?'<button class="btn alt sm" data-act="pup">Move part up</button><button class="btn alt sm" data-act="pdn">Move part down</button><button class="btn alt sm" data-act="prm">Remove part</button>':''}</p>`}</div>`).join('')}
@@ -39094,8 +39094,8 @@ function wireEditor(){
    const ok=opts.some((o,j)=>LETTERS[j].toLowerCase()===t.q.kl);if(!ok)t.q.kl='a';sel.value=t.q.kl}});
  box.addEventListener('change',e=>{const el=e.target;if(!S.ed)return;if(el.dataset.topCk){S.ed.d.approved=el.checked;return}const t=edTarget(el);if(!t.q)return;
   if(el.dataset.f==='ty'){t.q.ty=el.value;renderEditor()}
-  else if(el.dataset.f==='kl')t.q.kl=el.value});
- box.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||!S.ed||S.ed.locked)return;const t=edTarget(b),a=b.dataset.act,ps=S.ed.d.parts;
+  else if(el.dataset.f==='kl'){t.q.kl=el.value;if(t.q.flag){t.q.flag=false;renderEditor()}}});
+ box.addEventListener('click',e=>{const fk=e.target.closest('[data-flagok]');if(fk&&S.ed){const t0=edTarget(fk);if(t0.q){t0.q.flag=false;renderEditor()}return}const b=e.target.closest('[data-act]');if(!b||!S.ed||S.ed.locked)return;const t=edTarget(b),a=b.dataset.act,ps=S.ed.d.parts;
   const mv=(arr,i,d)=>{const j=i+d;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]]};
   if(a==='addq')t.part.qs.push(newQ(t.part.qs.length?t.part.qs[t.part.qs.length-1].ty:'sa'));
   else if(a==='qrm'){if(t.part.qs.length>1)t.part.qs.splice(t.qi,1);else toast('A part needs at least one question. Remove the part instead.')}
@@ -39106,11 +39106,12 @@ function wireEditor(){
   renderEditor()})}
 function draftToDef(E){const d=E.d,out={name:d.name.trim(),desc:d.desc.trim(),parts:[]};if(d.gen){out.gen=d.gen;out.status=d.approved?'approved':'draft';if(d.approved){out.approvedBy=S.me.email;out.approvedAt=Date.now()}}
  if(!out.name)return{err:'Give the assessment a name.'};
+ if(d.gen&&d.approved){const n=d.parts.reduce((m,p)=>m+p.qs.filter(q=>q.flag).length,0);if(n)return{err:n+' question'+(n===1?' is':'s are')+' still marked CHECK THIS ONE. Check each answer and press the button on it, or untick the approval box to save as a draft.'}}
  if(!d.parts.length)return{err:'Add at least one part.'};
  for(let pi=0;pi<d.parts.length;pi++){const p=d.parts[pi],P={l:p.l.trim(),qs:[]};if(p.c)P.c=p.c;if(p.note.trim())P.note=p.note.trim();
   if(!P.l)return{err:'Give Part '+LETTERS[pi]+' a title.'};
   if(!p.qs.length)return{err:'Part '+LETTERS[pi]+' needs at least one question.'};
-  for(let qi=0;qi<p.qs.length;qi++){const q=p.qs[qi],c=LETTERS[pi]+(qi+1),Q={t:q.t.trim(),ty:q.ty};if(q.link&&q.link.trim())Q.link=q.link.trim();
+  for(let qi=0;qi<p.qs.length;qi++){const q=p.qs[qi],c=LETTERS[pi]+(qi+1),Q={t:q.t.trim(),ty:q.ty};if(q.link&&q.link.trim())Q.link=q.link.trim();if(q.flag)Q.flag=true;
    if(!Q.t)return{err:'Write the question for '+c+'.'};
    if(q.ty==='mc'){const o=q.optsText.split('\n').map(x=>x.trim()).filter(Boolean);
     if(o.length<2||o.length>6)return{err:c+' needs 2 to 6 answer options.'};
