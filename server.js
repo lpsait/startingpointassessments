@@ -70,20 +70,33 @@ function startSession(res, req, userId) {
 }
 /* The people the Head of Department has listed as tutors in the app (access/tutors). */
 function tutorList() { const r = q.getDoc.get('access', 'tutors'); if (!r) return []; try { return JSON.parse(r.data).list || []; } catch (e) { return []; } }
-const isListed = email => tutorList().some(x => String(x.email || '').toLowerCase() === email);
+/* Programme Directors (access/pds): each has a list of curriculum areas. They are staff too, and can monitor the areas listed for them. */
+function pdList() { const r = q.getDoc.get('access', 'pds'); if (!r) return []; try { return JSON.parse(r.data).list || []; } catch (e) { return []; } }
+const pdAreasOf = email => { const x = pdList().find(p => String(p.email || '').toLowerCase() === email); return x ? (Array.isArray(x.areas) ? x.areas.map(String) : []) : null; };
+const isListed = email => tutorList().some(x => String(x.email || '').toLowerCase() === email) || pdList().some(x => String(x.email || '').toLowerCase() === email);
 /* Levels: 3 owner (Head of Department), 2 staff (listed tutor), 0 signed in but not listed. */
 function userFrom(req) {
   const t = cookieOf(req); if (!t) return null;
   const s = q.getSess.get(sha(t)); if (!s || s.expires < Date.now()) return null;
   const u = q.userById.get(s.user_id); if (!u) return null;
   const level = u.is_owner ? 3 : (isListed(u.email) ? 2 : 0);
-  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level };
+  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level, pd: u.is_owner ? null : pdAreasOf(u.email) };
 }
 
 /* ---------- document rules (same as the Claude version) ---------- */
 const RULES = { open: [0, 2], gate: [0, 3], groups: [2, 2], keys: [2, 2], marks: [2, 2], responses: [2, 2], access: [2, 3], hod: [3, 3], defs: [2, 2], sits: [2, 2] };
 const canRead = (u, c) => !!RULES[c] && u.level >= RULES[c][0];
 const canWrite = (u, c) => !!RULES[c] && u.level >= RULES[c][1];
+
+/* ---------- who may see and change a group's learners ----------
+   Marks, responses and sittings belong to a group. The Head of Department sees every group. A tutor sees only groups
+   assigned to them. A Programme Director also sees every group in their listed areas (read only). */
+const SCOPED = { marks: 'groupId', responses: 'groupId', sits: 'id' };
+const lc = v => String(v || '').toLowerCase();
+function groupDoc(gid) { const r = q.getDoc.get('groups', String(gid)); if (!r) return null; try { return JSON.parse(r.data); } catch (e) { return null; } }
+const ownGroup = (u, g) => !!g && (u.owner || (!!g.tutorEmail && lc(g.tutorEmail) === u.email));
+const seeGroup = (u, g) => ownGroup(u, g) || (!!g && !!u.pd && u.pd.includes(String(g.area)));
+function scopeGid(c, id, data) { return SCOPED[c] === 'id' ? id : (data && data.groupId); }
 
 /* ---------- live updates ---------- */
 const clients = new Set();
@@ -393,7 +406,7 @@ const server = http.createServer(async (req, res) => {
     const user = userFrom(req);
 
     if (parts[0] === 'session' && req.method === 'GET')
-      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2 }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
+      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2, pd: user.pd }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
 
     if (parts[0] === 'setup' && req.method === 'POST') {
       const b = await body(req);
@@ -522,28 +535,48 @@ const server = http.createServer(async (req, res) => {
 
     if (parts[0] === 'coll' && req.method === 'GET') {
       const c = parts[1]; if (!canRead(user, c)) return send(res, 403, { error: 'Not allowed.' });
-      return send(res, 200, { docs: q.listDocs.all(c).map(r => ({ id: r.id, data: JSON.parse(r.data) })) });
+      let docs = q.listDocs.all(c).map(r => ({ id: r.id, data: JSON.parse(r.data) }));
+      if (SCOPED[c] && !user.owner) { const gm = new Map(); const g = gid => { gid = String(gid); if (!gm.has(gid)) gm.set(gid, groupDoc(gid)); return gm.get(gid); }; docs = docs.filter(d => seeGroup(user, g(scopeGid(c, d.id, d.data)))); }
+      return send(res, 200, { docs });
     }
     if (parts[0] === 'doc') {
       const [, c, id] = parts; if (!idOk(c) || !idOk(id)) return send(res, 400, { error: 'Bad path.' });
       if (req.method === 'GET') {
         if (!canRead(user, c)) return send(res, 403, { error: 'Not allowed.' });
-        const r = q.getDoc.get(c, id); return send(res, 200, r ? { exists: true, data: JSON.parse(r.data), version: r.version } : { exists: false });
+        const r = q.getDoc.get(c, id); if (!r) return send(res, 200, { exists: false });
+        const dat = JSON.parse(r.data);
+        if (SCOPED[c] && !user.owner && !seeGroup(user, groupDoc(scopeGid(c, id, dat)))) return send(res, 200, { exists: false });
+        return send(res, 200, { exists: true, data: dat, version: r.version });
       }
       if (!canWrite(user, c)) return send(res, 403, { error: 'Not allowed.' });
+      const denied = () => send(res, 403, { error: 'That group belongs to another tutor.' });
       if (req.method === 'PUT' || req.method === 'PATCH') {
         const b = await body(req); if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) return send(res, 400, { error: 'Bad data.' });
         let out = b.data;
+        const prev = q.getDoc.get(c, id), prevData = prev ? (() => { try { return JSON.parse(prev.data); } catch (e) { return null; } })() : null;
         if (req.method === 'PATCH') {
-          const r = q.getDoc.get(c, id); if (!r) return send(res, 404, { code: 'invalid_argument', error: 'Missing.' });
-          out = merge(JSON.parse(r.data), b.data);
+          if (!prev) return send(res, 404, { code: 'invalid_argument', error: 'Missing.' });
+          out = merge(prevData, b.data);
+        }
+        if (!user.owner) {
+          if (c === 'groups') { /* a tutor may change only their own groups, and cannot hand one to somebody else */
+            if (prevData && !ownGroup(user, prevData)) return denied();
+            if (lc(out.tutorEmail) !== user.email) return denied();
+          } else if (SCOPED[c]) {
+            const gid = scopeGid(c, id, prevData || out);
+            if (!ownGroup(user, groupDoc(gid)) || (c !== 'sits' && lc(out.groupId) !== lc(gid))) return denied();
+          }
         }
         const s = JSON.stringify(out); if (s.length > 900000) return send(res, 413, { error: 'Too large.' });
         q.putDoc.run(c, id, s, Date.now());
         if (c !== 'marks' && c !== 'responses') audit(user.email, req.method + ' ' + c + '/' + id);
         announce(c); return send(res, 200, { ok: true });
       }
-      if (req.method === 'DELETE') { q.delDoc.run(c, id); audit(user.email, 'DELETE ' + c + '/' + id); announce(c); return send(res, 200, { ok: true }); }
+      if (req.method === 'DELETE') {
+        if (!user.owner) { const r0 = q.getDoc.get(c, id), d0 = r0 ? (() => { try { return JSON.parse(r0.data); } catch (e) { return null; } })() : null;
+          if (c === 'groups' && d0 && !ownGroup(user, d0)) return denied();
+          if (SCOPED[c] && d0 && !ownGroup(user, groupDoc(scopeGid(c, id, d0)))) return denied(); }
+        q.delDoc.run(c, id); audit(user.email, 'DELETE ' + c + '/' + id); announce(c); return send(res, 200, { ok: true }); }
     }
 
     /* Owner tools */

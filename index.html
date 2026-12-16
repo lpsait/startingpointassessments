@@ -38662,7 +38662,7 @@ function collRef(c){
   (subs[c]=subs[c]||[]).push(load);startEvents();load();
   return()=>{subs[c]=(subs[c]||[]).filter(f=>f!==load)}}}}
 let me=null;
-const user={id:async()=>me.id,me:async()=>({email:me.email,name:me.name}),canEdit:async()=>!!me.edit,isOwner:async()=>!!me.owner,can:async()=>true};
+const user={id:async()=>me.id,me:async()=>({email:me.email,name:me.name,pd:me.pd||null}),canEdit:async()=>!!me.edit,isOwner:async()=>!!me.owner,can:async()=>true};
 const dl={save:async({filename,data})=>{
  const b=data instanceof Blob?data:new Blob([data]);const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}};
 const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -38799,8 +38799,9 @@ function weakest(sc){if(!sc.length)return'';const items=weakItems(sc);
  return `<h3>Three weakest items</h3><ol>`+items.slice(0,3).map(i=>`<li><b>${i.l}</b> (${Math.round(i.p*100)}% correct): ${esc(i.t.length>110?i.t.slice(0,107)+'…':i.t)}</li>`).join('')+`</ol>`}
 
 /* ---------- shell ---------- */
+function pdMode(){return !!S.me.pd&&!S.me.owner}
 function renderNav(){
- const tabs=[['learner','Learner']];if(S.me.staff)tabs.push(['tutor','Tutor']);if(S.me.owner)tabs.push(['hod','Head of Department']);
+ const tabs=[['learner','Learner']];if(S.me.staff)tabs.push(['tutor','Tutor']);if(S.me.owner)tabs.push(['hod','Head of Department']);else if(pdMode())tabs.push(['hod','Programme Director']);
  if(tabs.every(t=>t[0]!==S.tab))S.tab='learner';
  $('#nav').innerHTML=tabs.map(t=>`<button data-t="${t[0]}" aria-pressed="${S.tab===t[0]}">${t[1]}</button>`).join('');
  $$('#nav button').forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;renderNav();show()})}
@@ -38909,7 +38910,7 @@ function fillDefSelect(){const el=$('#gfd');if(!el)return;const cur=el.value;
  el.value=cur&&(cur===''||S.defs[cur])?cur:'';phaseOpts()}
 function mine(gid){const g=S.groups[gid];return !!g&&(S.me.owner||(!!S.me.email&&g.tutorEmail===S.me.email))}
 function myGroups(){return Object.entries(S.groups).filter(([id])=>mine(id))}
-function tutorOptions(){const o=[];if(S.me.owner)o.push({email:S.me.email,name:'Head of Department'});S.access.forEach(x=>{if(x.email!==S.me.email)o.push(x)});if(!S.me.owner)o.push({email:S.me.email,name:S.me.name||S.me.email});return o}
+function tutorOptions(){const o=[];if(S.me.owner)o.push({email:S.me.email,name:'Head of Department'});S.access.concat(S.me.owner?(S.pds||[]):[]).forEach(x=>{if(x.email!==S.me.email&&!o.some(y=>y.email===x.email))o.push(x)});if(!S.me.owner)o.push({email:S.me.email,name:S.me.name||S.me.email});return o}
 function fillTutorSelect(sel){const el=$('#gft');if(!el)return;el.innerHTML=tutorOptions().map(x=>`<option value="${esc(x.email)}">${esc(x.name||x.email)}${x.email?' ('+esc(x.email)+')':''}</option>`).join('');el.value=sel||S.me.email;el.disabled=!S.me.owner}
 function fillForm(id){S.gf.id=id||null;const g=id?S.groups[id]:{};
  fillDefSelect();$('#gfd').value=g.def&&S.defs[g.def]?g.def:'';$('#gfd').disabled=!!id&&recs(id).length>0;phaseOpts();
@@ -39160,7 +39161,7 @@ const b64=u=>btoa(String.fromCharCode(...u)),unb64=s=>Uint8Array.from(atob(s),c=
 async function hashPw(pw,salt,it){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:it,hash:'SHA-256'},k,256)))}
 const LV={learner:{path:'gate/learner',name:'Learner access code',min:5,rem:false},tutor:{path:'access/tutorpw',name:'Tutor password',min:8,rem:true},hod:{path:'hod/config',name:'Head of Department password',min:10,rem:true}};
 S.cfg={learner:undefined,tutor:undefined,hod:undefined};S.ok={learner:false,tutor:false,hod:false};
-function isUnlocked(l){return ((l==='tutor'||l==='learner')&&!!S.me.staff)||!!S.ok[l]||(l==='learner'&&S.ok.tutor)||(S.me.owner&&S.ok.hod)}
+function isUnlocked(l){return (l==='hod'&&pdMode())||((l==='tutor'||l==='learner')&&!!S.me.staff)||!!S.ok[l]||(l==='learner'&&S.ok.tutor)||(S.me.owner&&S.ok.hod)}
 async function ensureCfg(l){if(S.cfg[l]!==undefined)return;try{const s=await S.db.doc(LV[l].path).get();S.cfg[l]=s.exists?s.data():null}catch(e){S.cfg[l]=null}
  if(S.cfg[l]&&LV[l].rem){try{const r=JSON.parse(localStorage.getItem('sp_ok_'+l)||'null');if(r&&r.h===S.cfg[l].hash&&r.exp>Date.now())S.ok[l]=true}catch(e){}}}
 function remember(l,on){try{if(on&&S.cfg[l])localStorage.setItem('sp_ok_'+l,JSON.stringify({h:S.cfg[l].hash,exp:Date.now()+12*3600*1000}));else localStorage.removeItem('sp_ok_'+l)}catch(e){}}
@@ -39168,6 +39169,7 @@ async function savePw(l,pw){const salt=crypto.getRandomValues(new Uint8Array(16)
 function lockAll(){endDemo(true);S.ok={learner:false,tutor:false,hod:false};['tutor','hod'].forEach(l=>remember(l,false));show()}
 async function renderLock(l){
  const lk=$('#lk-'+l),bd=$('#bd-'+l);if(!lk||!bd)return false;
+ if(l==='hod'&&pdMode()){lk.classList.add('hide');lk.innerHTML='';bd.classList.remove('hide');return true}
  if(S.cfg[l]===undefined){bd.classList.add('hide');lk.classList.remove('hide');lk.innerHTML='<p>Checking…</p>';await ensureCfg(l)}
  if(isUnlocked(l)){lk.classList.add('hide');lk.innerHTML='';bd.classList.remove('hide');return true}
  bd.classList.add('hide');lk.classList.remove('hide');
@@ -39200,11 +39202,19 @@ function accessHtml(){
  return termsHtml()+`<h2>Tutor access</h2><div class="callout"><b>Only the people listed here see the Tutor section</b>, and only for groups assigned to them. Each person then creates their own account on the sign-in page using this same email.</div>
  <table><tr><th>Name</th><th>Email</th><th></th></tr>${S.access.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${esc(t.email)}</td><td><button class="btn alt" data-rm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3">No tutors added yet.</td></tr>'}</table>
  <div class="row"><div><label for="an">Name</label><input id="an"></div><div><label for="ae">Email address</label><input id="ae" type="email"></div><div style="align-self:end"><button class="btn" id="aadd">Add tutor</button></div></div>
+ <h2>Programme Directors</h2><div class="callout"><b>A Programme Director sees every group in the areas ticked here</b>, with marks and results, and nothing else. They cannot change anything in another tutor's group. They create an account on the sign-in page with this same email. You can change the areas or remove them at any time and it takes effect at once.</div>`
+         +`<table><tr><th>Name</th><th>Email</th><th>Areas</th><th></th></tr>${(S.pds||[]).map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td>${(p.areas||[]).map(k=>esc((area(k)||{}).name||k)).join(', ')||'none'}</td><td><button class="btn alt" data-prm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4">No Programme Directors added yet.</td></tr>'}</table>
+ <div class="row"><div><label for="pn">Name</label><input id="pn"></div><div><label for="pe">Email address</label><input id="pe" type="email"></div></div>
+ <fieldset style="border:2px solid #111;margin:8px 0;padding:8px"><legend>Areas this person looks after</legend>${AREAS.map(a=>`<label class="opt" style="display:inline-block;margin-right:14px"><input type="checkbox" data-pa="${esc(a.key)}"> ${esc(a.name)}</label>`).join('')}</fieldset>
+ <p><button class="btn" id="padd">Add Programme Director</button></p>
  <h2>Passwords and access codes</h2><div class="callout">Tutors sign in with their own account, so they do not need a separate password. This is the extra lock on your dashboard.</div>
  ${['hod'].map(l=>`<div class="row"><div><label for="pw_${l}">${LV[l].name} (${LV[l].min}+ characters) <span class="key">${S.cfg[l]?'Set':'Not set'}</span></label><input id="pw_${l}" type="password" autocomplete="new-password"></div><div style="align-self:end"><button class="btn alt" data-pw="${l}">${S.cfg[l]?'Change':'Set'}</button></div></div>`).join('')}`}
 async function saveAccess(list){try{await S.db.doc('access/tutors').set({list});S.access=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
+async function savePds(list){try{await S.db.doc('access/pds').set({list});S.pds=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
 function wireAccess(){
  wireTerms();$('#hlock').onclick=lockAll;
+ $('#padd').onclick=()=>{const n=$('#pn').value.trim(),e=$('#pe').value.trim().toLowerCase(),ar=$$('#bd-hod [data-pa]').filter(c=>c.checked).map(c=>c.dataset.pa);if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(!ar.length){toast('Tick at least one area.');return}if((S.pds||[]).some(p=>p.email===e)){toast('That email is already on the list.');return}savePds((S.pds||[]).concat([{name:n,email:e,areas:ar}]))};
+ $$('#bd-hod [data-prm]').forEach(b=>b.onclick=()=>savePds((S.pds||[]).filter((_,i)=>i!==+b.dataset.prm)));
  $('#aadd').onclick=()=>{const n=$('#an').value.trim(),e=$('#ae').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(S.access.some(t=>t.email===e)){toast('That email is already on the list.');return}saveAccess(S.access.concat([{name:n,email:e}]))};
  $$('#bd-hod [data-rm]').forEach(b=>b.onclick=()=>saveAccess(S.access.filter((_,i)=>i!==+b.dataset.rm)));
  $$('#bd-hod [data-pw]').forEach(b=>b.onclick=async()=>{const l=b.dataset.pw,inp=$('#pw_'+l),p=inp.value;if(p.length<LV[l].min){toast('Use at least '+LV[l].min+' characters.');return}try{await savePw(l,p);toast(LV[l].name+' saved.');renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}})}
@@ -39213,7 +39223,7 @@ function twoScalesPh(id,ph){return ph==='start'?scale('Start of course',scoresFo
 
 function renderHodOver(){
  const v=$('#bd-hod'),ph=S.hPhase;
- const rows=Object.entries(S.groups).map(([id,g])=>{const as=asFor(g);if(!as||!as.total)return null;
+ const rows=Object.entries(S.groups).filter(([id,g])=>!pdMode()||S.me.pd.includes(g.area)).map(([id,g])=>{const as=asFor(g);if(!as||!as.total)return null;
   const sc=scoresFor([id],ph),rs=recs(id),T=as.total,m=sc.length?mean(sc.map(x=>x.v)):null;
   const parts=sc.length?as.parts.map(p=>({s:p.s,pc:mean(sc.map(x=>sum(x.m[p.k])))/p.n})):[];
   const cnt=k=>sc.filter(x=>bandKey(x.v,T)===k).length;
@@ -39227,11 +39237,11 @@ function renderHodOver(){
   return `<div style="display:flex;border:2px solid #111;min-width:110px">${seg(r.f,'#B84A00','#fff','Building foundations')}${seg(r.d,'#F0E442','#111','Developing')}${seg(r.s,'#005A8E','#fff','Secure')}</div>`};
  const marked=rows.reduce((n,r)=>n+r.n,0),exp=rows.reduce((n,r)=>n+r.exp,0),allp=[].concat(...rows.map(r=>r.sc.map(x=>x.v/x.T)));
  const fcount=rows.reduce((n,r)=>n+r.f,0);
- let h=`<h2>Department overview</h2><p><button class="btn alt" id="hlock">Lock dashboard</button> <button class="btn alt" id="hdet">Detail by assessment, reports and tutor access</button></p>
+ let h=pdMode()?`<h2>Programme Director overview</h2><p>Your areas: <b>${S.me.pd.map(k=>esc((area(k)||{}).name||k)).join(', ')||'none set yet'}</b>. You can see these groups and nothing else. Only you and the Head of Department can see this.</p>${S.me.pd.length?'':'<div class="callout">The Head of Department has not given you any areas yet.</div>'}`:`<h2>Department overview</h2><p><button class="btn alt" id="hlock">Lock dashboard</button> <button class="btn alt" id="hdet">Detail by assessment, reports and tutor access</button></p>
  <p><button class="btn ${ph==='start'?'':'alt'}" data-hp="start">First sitting</button> <button class="btn ${ph==='end'?'':'alt'}" data-hp="end">Second sitting</button></p>
  <div class="kpis"><div class="kpi"><b>${rows.length}</b>groups</div><div class="kpi"><b>${marked}</b>learners marked${exp?` of ${exp}`:''}</div><div class="kpi"><b>${pct(allp.length?mean(allp):null)}</b>average score</div><div class="kpi"><b>${fcount}</b>building foundations</div></div>
  <div class="legend"><span><i style="background:#B84A00"></i>Building foundations</span><span><i style="background:#F0E442"></i>Developing</span><span><i style="background:#005A8E"></i>Secure</span><span>The numbers show how many learners are in each band.</span></div>`;
- if(!rows.length){v.innerHTML=h+'<div class="callout">No groups yet. Tutors add groups in the Tutor section.</div>'+accessHtml();wireAccess();$('#hdet').onclick=()=>{S.hView='detail';renderHod()};$$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()});return}
+ if(!rows.length){v.innerHTML=h+'<div class="callout">No groups yet. Tutors add groups in the Tutor section.</div>'+(pdMode()?'':accessHtml());if(!pdMode()){wireAccess();$('#hdet').onclick=()=>{S.hView='detail';renderHod()}};$$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()});return}
  /* by area */
  h+=`<h2>Area by area</h2><div style="overflow-x:auto"><table><tr><th>Area</th><th>Groups</th><th>Marked</th><th>Average</th><th></th><th>Learners by band</th><th>Weakest topic</th></tr>`+
   AREAS.map(a=>{const rr=rows.filter(r=>r.g.area===a.key);if(!rr.length)return'';
@@ -39250,14 +39260,14 @@ function renderHodOver(){
  if(qs.length)h+=`<h3>Questions learners found hardest</h3><div style="overflow-x:auto"><table><tr><th>Question</th><th>Group</th><th>Correct</th></tr>${qs.map(q=>`<tr><td><b>${esc(q.l)}</b> ${esc(q.t.length>120?q.t.slice(0,117)+'…':q.t)}</td><td>${esc(q.gn)}</td><td><b>${Math.round(q.p*100)}%</b></td></tr>`).join('')}</table></div>`;
  /* support and chasing */
  const need=[].concat(...rows.map(r=>r.sc.filter(x=>bandKey(x.v,x.T)==='f').map(x=>({n:x.name,v:x.v,T:x.T,g:r.g.name,t:r.g.tutor})))).sort((a,b)=>a.v/a.T-b.v/b.T);
- h+=`<h2>Learners to support first</h2>`+(need.length?`<p>${need.length} learner${need.length===1?'':'s'} in the building foundations band. Lowest ${Math.min(need.length,15)} shown. Only you can see this.</p><div style="overflow-x:auto"><table><tr><th>Learner</th><th>Group</th><th>Tutor</th><th>Score</th></tr>${need.slice(0,15).map(x=>`<tr><td>${esc(x.n)}</td><td>${esc(x.g)}</td><td>${esc(x.t||'')}</td><td><b>${x.v}</b> / ${x.T}</td></tr>`).join('')}</table></div>`:'<div class="callout">No learners are in the building foundations band.</div>');
+ h+=`<h2>Learners to support first</h2>`+(need.length?`<p>${need.length} learner${need.length===1?'':'s'} in the building foundations band. Lowest ${Math.min(need.length,15)} shown. ${pdMode()?'Only you and the Head of Department can see this.':'Only you can see this.'}</p><div style="overflow-x:auto"><table><tr><th>Learner</th><th>Group</th><th>Tutor</th><th>Score</th></tr>${need.slice(0,15).map(x=>`<tr><td>${esc(x.n)}</td><td>${esc(x.g)}</td><td>${esc(x.t||'')}</td><td><b>${x.v}</b> / ${x.T}</td></tr>`).join('')}</table></div>`:'<div class="callout">No learners are in the building foundations band.</div>');
  const chase=rows.filter(r=>r.exp&&r.n<r.exp);
  h+=`<h2>Marks still to enter</h2>`+(chase.length?`<div style="overflow-x:auto"><table><tr><th>Group</th><th>Tutor</th><th>Marked</th><th>Still to do</th></tr>${chase.map(r=>`<tr><td>${esc(r.g.name)}</td><td>${esc(r.g.tutor||'not set')}</td><td>${r.n} of ${r.exp}</td><td><b>${r.exp-r.n}</b></td></tr>`).join('')}</table></div>`:'<div class="callout">Every expected learner is marked.</div>');
- h+=accessHtml();
- v.innerHTML=h;wireAccess();
- $('#hdet').onclick=()=>{S.hView='detail';renderHod()};
+ if(!pdMode())h+=accessHtml();
+ v.innerHTML=h;if(!pdMode()){wireAccess();$('#hdet').onclick=()=>{S.hView='detail';renderHod()}}
+
  $$('#bd-hod [data-hp]').forEach(b=>b.onclick=()=>{S.hPhase=b.dataset.hp;renderHod()})}
-function renderHod(){if(S.hView==='detail')renderHodDetail();else renderHodOver()}
+function renderHod(){if(S.hView==='detail'&&!pdMode())renderHodDetail();else renderHodOver()}
 
 /* ---------- reports ---------- */
 async function saveFile(name,data){try{await S.dl.save({filename:name,data});toast('File ready.')}catch(e){if(!e||e.code!=='declined')toast('Could not save the file: '+(e&&e.message||'try again'))}}
@@ -39552,6 +39562,7 @@ async function deleteGroup(gid){
  const ids=recs(gid).map(r=>r.id);
  try{for(const id of ids)for(const c of ['marks','responses']){try{await S.db.doc(c+'/'+id).delete()}catch(e){}}
   try{await S.db.doc('open/'+gid).delete()}catch(e){}
+  try{await S.db.doc('sits/'+gid).delete();delete (S.sits||{})[gid]}catch(e){}
   await S.db.doc('groups/'+gid).delete();
   ids.forEach(id=>{delete S.marks[id];delete S.resp[id]});delete S.groups[gid];delete S.open[gid];
   if(S.tGroup===gid){S.tGroup='';S.mk=null;S.tool=null;S.grid=null}
@@ -39604,14 +39615,14 @@ async function boot(){
  try{S.db=await claude.use('db');S.user=await claude.use('user');S.dl=await claude.use('downloads')}catch(e){}
  clearTimeout(t);
  if(!S.db){main.innerHTML='<div class="callout warn">This page needs you to be signed in with access to it. Ask your tutor to share it with you.</div>';return}
- if(S.user){try{S.me.id=await S.user.id();try{const m=await S.user.me();S.me.email=String((m&&m.email)||'').toLowerCase();S.me.name=(m&&m.name)||''}catch(e){}
+ if(S.user){try{S.me.id=await S.user.id();try{const m=await S.user.me();S.me.email=String((m&&m.email)||'').toLowerCase();S.me.name=(m&&m.name)||'';S.me.pd=Array.isArray(m&&m.pd)&&!S.me.owner?m.pd:null}catch(e){}
   const edit=!!(await S.user.canEdit());S.me.owner=!!(await S.user.isOwner());const w=await S.user.can('data.write');S.me.canWrite=w!==false;
-  if(edit){try{const a=await S.db.doc('access/tutors').get();S.access=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/terms').get();S.terms=a.exists?(a.data().list||[]):[]}catch(e){}S.me.staff=S.me.owner||(!!S.me.email&&S.access.some(x=>x.email===S.me.email))}}catch(e){}}
+  if(edit){try{const a=await S.db.doc('access/tutors').get();S.access=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/terms').get();S.terms=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/pds').get();S.pds=a.exists?(a.data().list||[]):[]}catch(e){S.pds=[]}S.me.staff=S.me.owner||!!S.me.pd||(!!S.me.email&&S.access.some(x=>x.email===S.me.email))}}catch(e){}}
  const sec=n=>`<section id="v-${n}"${n==='learner'?'':' class="hide"'}>${n==='learner'?learnerIntro():''}<div id="lk-${n}"></div><div id="bd-${n}" class="hide"></div></section>`;
- main.innerHTML=sec('learner')+(S.me.staff?sec('tutor'):'')+(S.me.owner?sec('hod'):'');
+ main.innerHTML=sec('learner')+(S.me.staff?sec('tutor'):'')+(S.me.owner||pdMode()?sec('hod'):'');
  buildLearner();if(S.me.staff)buildTutor();if(S.me.owner){await Promise.all(['hod','tutor','learner'].map(ensureCfg))}
  renderNav();
- let raf=0;const later=S.later=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{refreshGroupSelect();if(S.tab==='tutor'&&isUnlocked('tutor'))renderTutor();if(S.tab==='hod'&&isUnlocked('hod')&&!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#v-hod')&&/INPUT|TEXTAREA/.test(document.activeElement.tagName)))renderHod()})};
+ let raf=0;const later=S.later=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{refreshGroupSelect();if(S.tab==='tutor'&&isUnlocked('tutor'))renderTutor();if(S.tab==='hod'&&(isUnlocked('hod')||pdMode())&&!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#v-hod')&&/INPUT|TEXTAREA/.test(document.activeElement.tagName)))renderHod()})};
  const sub=(path,store,after)=>S.db.collection(path).onSnapshot(sn=>{const o={};sn.docs.forEach(d=>o[d.id]=d.data());(S.demo?S.real:S)[store]=o;if(!S.demo)after?after():later()},guard());
  sub('open','open');
  if(S.me.staff){sub('groups','groups');sub('marks','marks');sub('responses','resp');sub('keys','keys');sub('defs','defs');sub('sits','sits')}
