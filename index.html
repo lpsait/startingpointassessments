@@ -39382,7 +39382,7 @@ function viewGrid(box,T){const g=S.groups[T.gid],as=asFor(g),ph=T.ph,rs=recs(T.g
  <details><summary><b>Which question is which?</b></summary><ol class="qkey" style="list-style:none;padding-left:0">${items.map(([p,i,it])=>`<li><b>${p.c}${i+1}</b> ${esc(it.t)}</li>`).join('')}</ol></details>
  <div class="gridwrap"><table class="grid"><thead><tr><th rowspan="2" class="gn">Learner</th>${as.parts.map(p=>`<th colspan="${p.n}" class="gp">${p.c} ${esc(p.s)}</th>`).join('')}<th rowspan="2">Total</th></tr><tr>${items.map(([p,i,it])=>`<th class="gh${i===0?' pb':''}" title="${esc(it.t)}">${p.c}${i+1}</th>`).join('')}</tr></thead><tbody>`;
  rs.forEach(r=>{h+=`<tr><th scope="row" class="gname"><span>${esc(r.name)}</span> <button type="button" class="rm" data-rm="${esc(r.id)}" aria-label="Remove ${esc(r.name)} from this group">Remove</button></th>${items.map(([p,i])=>`<td class="${i===0?'pb':''}"><button type="button" class="gc" data-r="${esc(r.id)}" data-p="${p.k}" data-i="${i}"></button></td>`).join('')}<td class="gtot" data-t="${esc(r.id)}"></td></tr>`});
- h+=`</tbody></table></div><p><button class="btn" id="gsave">Save all marks</button> <button class="btn alt" id="gx">Close</button> <span id="gstat" class="key" role="status"></span></p></div>`;
+ h+=`</tbody></table></div><p><button class="btn" id="gridsave">Save all marks</button> <button class="btn alt" id="gx">Close</button> <span id="gstat" class="key" role="status"></span></p></div>`;
  box.innerHTML=h;
  const rowOf=id=>S.grid.rows[id],cOf=k=>as.parts.find(x=>x.k===k).c;
  const paint=b=>{const R=rowOf(b.dataset.r);if(!R)return;const p=b.dataset.p,i=+b.dataset.i,v=R.vals[p][i];
@@ -39405,8 +39405,8 @@ function viewGrid(box,T){const g=S.groups[T.gid],as=asFor(g),ph=T.ph,rs=recs(T.g
    delete S.marks[id];delete S.resp[id];delete S.grid.rows[id];toast('Learner removed.');renderTutor();renderTool(true)}
   catch(e){toast('Could not remove: '+(e&&e.message||''));b.disabled=false}}});
  $('#gx').onclick=closeTool;
- $('#gsave').onclick=async()=>{const ids=Object.keys(S.grid.rows).filter(id=>S.grid.rows[id].dirty);if(!ids.length){toast('Nothing new to save.');return}
-  const b=$('#gsave');b.disabled=true;let saved=0,part=0;
+ $('#gridsave').onclick=async()=>{const ids=Object.keys(S.grid.rows).filter(id=>S.grid.rows[id].dirty);if(!ids.length){toast('Nothing new to save.');return}
+  const b=$('#gridsave');b.disabled=true;let saved=0,part=0;
   try{for(const id of ids){const R=S.grid.rows[id];const any=Object.values(R.vals).some(a=>a.some(v=>v!=null));
     if(any||(S.marks[id]&&S.marks[id][ph])){const rec={at:Date.now()};as.parts.forEach(p=>rec[p.k]=R.vals[p.k].slice());
      const nm=(S.marks[id]||S.resp[id]||{}).name;await upsert(S.db.doc('marks/'+id),{name:nm,groupId:T.gid,area:g.area,[ph]:rec});saved++;if(tally(rec,as)==null)part++}
@@ -39415,7 +39415,7 @@ function viewGrid(box,T){const g=S.groups[T.gid],as=asFor(g),ph=T.ph,rs=recs(T.g
   catch(e){toast('Could not save: '+(e&&e.message||'try again'))}
   b.disabled=false};
   if(box._ah){box.removeEventListener('click',box._ah);box.removeEventListener('keyup',box._ah)}
-  box._ah=()=>{clearTimeout(S.asv);S.asv=setTimeout(()=>{const x=$('#gsave');if(x&&!x.disabled&&S.grid&&Object.values(S.grid.rows).some(r=>r.dirty))x.click()},5000)};
+  box._ah=()=>{clearTimeout(S.asv);S.asv=setTimeout(()=>{const x=$('#gridsave');if(x&&!x.disabled&&S.grid&&Object.values(S.grid.rows).some(r=>r.dirty))x.click()},5000)};
   box.addEventListener('click',box._ah);box.addEventListener('keyup',box._ah)}
 
 /* Word helpers: Microsoft Forms question list and printable paper */
