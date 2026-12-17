@@ -79,7 +79,7 @@ const isLeader = email => slList().some(x => String(x.email || '').toLowerCase()
 const LEADER_READ = new Set(['groups', 'defs', 'marks']);
 function leaderDocs(c, docs) {
   if (c === 'groups') return docs.map(d => { const o = { ...d.data }; delete o.tutorEmail; return { id: d.id, data: o }; });
-  if (c === 'marks') { const n = {}; return docs.slice().sort((a, b) => a.id < b.id ? -1 : 1).map(d => { const g = String(d.data.groupId || ''); n[g] = (n[g] || 0) + 1; return { id: d.id, data: { ...d.data, name: 'Learner ' + n[g] } }; }); }
+  if (c === 'marks') return docs; // Senior Leaders see learner names (Head of Department's decision)
   return docs;
 }
 const isListed = email => tutorList().some(x => String(x.email || '').toLowerCase() === email) || pdList().some(x => String(x.email || '').toLowerCase() === email);
@@ -555,7 +555,7 @@ const server = http.createServer(async (req, res) => {
         const lead = !!user.sl && LEADER_READ.has(c); if (!canRead(user, c) && !lead) return send(res, 403, { error: 'Not allowed.' });
         const r = q.getDoc.get(c, id); if (!r) return send(res, 200, { exists: false });
         const dat = JSON.parse(r.data);
-        if (lead) { if (c === 'marks') dat.name = 'Learner'; if (c === 'groups') delete dat.tutorEmail; return send(res, 200, { exists: true, data: dat, version: r.version }); }
+        if (lead) { if (c === 'groups') delete dat.tutorEmail; return send(res, 200, { exists: true, data: dat, version: r.version }); }
         if (SCOPED[c] && !user.owner && !seeGroup(user, groupDoc(scopeGid(c, id, dat)))) return send(res, 200, { exists: false });
         return send(res, 200, { exists: true, data: dat, version: r.version });
       }
