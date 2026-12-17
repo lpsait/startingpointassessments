@@ -73,6 +73,15 @@ function tutorList() { const r = q.getDoc.get('access', 'tutors'); if (!r) retur
 /* Programme Directors (access/pds): each has a list of curriculum areas. They are staff too, and can monitor the areas listed for them. */
 function pdList() { const r = q.getDoc.get('access', 'pds'); if (!r) return []; try { return JSON.parse(r.data).list || []; } catch (e) { return []; } }
 const pdAreasOf = email => { const x = pdList().find(p => String(p.email || '').toLowerCase() === email); return x ? (Array.isArray(x.areas) ? x.areas.map(String) : []) : null; };
+/* Senior Leaders (access/sls): read-only view of the whole department, with learner names hidden. Not staff: no tutor tools. */
+function slList() { const r = q.getDoc.get('access', 'sls'); if (!r) return []; try { return JSON.parse(r.data).list || []; } catch (e) { return []; } }
+const isLeader = email => slList().some(x => String(x.email || '').toLowerCase() === email);
+const LEADER_READ = new Set(['groups', 'defs', 'marks']);
+function leaderDocs(c, docs) {
+  if (c === 'groups') return docs.map(d => { const o = { ...d.data }; delete o.tutorEmail; return { id: d.id, data: o }; });
+  if (c === 'marks') { const n = {}; return docs.slice().sort((a, b) => a.id < b.id ? -1 : 1).map(d => { const g = String(d.data.groupId || ''); n[g] = (n[g] || 0) + 1; return { id: d.id, data: { ...d.data, name: 'Learner ' + n[g] } }; }); }
+  return docs;
+}
 const isListed = email => tutorList().some(x => String(x.email || '').toLowerCase() === email) || pdList().some(x => String(x.email || '').toLowerCase() === email);
 /* Levels: 3 owner (Head of Department), 2 staff (listed tutor), 0 signed in but not listed. */
 function userFrom(req) {
@@ -80,7 +89,7 @@ function userFrom(req) {
   const s = q.getSess.get(sha(t)); if (!s || s.expires < Date.now()) return null;
   const u = q.userById.get(s.user_id); if (!u) return null;
   const level = u.is_owner ? 3 : (isListed(u.email) ? 2 : 0);
-  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level, pd: u.is_owner ? null : pdAreasOf(u.email) };
+  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level, pd: u.is_owner ? null : pdAreasOf(u.email), sl: !u.is_owner && level < 2 && isLeader(u.email) };
 }
 
 /* ---------- document rules (same as the Claude version) ---------- */
@@ -406,7 +415,7 @@ const server = http.createServer(async (req, res) => {
     const user = userFrom(req);
 
     if (parts[0] === 'session' && req.method === 'GET')
-      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2, pd: user.pd }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
+      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2, pd: user.pd, sl: user.sl }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
 
     if (parts[0] === 'setup' && req.method === 'POST') {
       const b = await body(req);
@@ -430,7 +439,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req), email = String(b.email || '').trim().toLowerCase(), key = ipOf(req) + '|reg';
       if (throttled(key, 15)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes.' });
       if (!validEmail(email) || !validPw(b.password)) return send(res, 400, { error: 'Enter your work email and a password of at least 10 characters.' });
-      if (!isListed(email)) { fail(key, 15); return send(res, 403, { error: 'That email has not been added by your Head of Department yet.' }); }
+      if (!isListed(email) && !isLeader(email)) { fail(key, 15); return send(res, 403, { error: 'That email has not been added by your Head of Department yet.' }); }
       if (q.userByEmail.get(email)) return send(res, 409, { error: 'That email already has an account. Use Sign in.' });
       const id = 'u_' + crypto.randomBytes(8).toString('hex'), salt = newSalt();
       q.addUser.run(id, email, String(b.name || '').slice(0, 100), 0, salt, hashPw(b.password, salt), Date.now());
@@ -534,17 +543,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (parts[0] === 'coll' && req.method === 'GET') {
-      const c = parts[1]; if (!canRead(user, c)) return send(res, 403, { error: 'Not allowed.' });
+      const c = parts[1], lead = !!user.sl && LEADER_READ.has(c); if (!canRead(user, c) && !lead) return send(res, 403, { error: 'Not allowed.' });
       let docs = q.listDocs.all(c).map(r => ({ id: r.id, data: JSON.parse(r.data) }));
-      if (SCOPED[c] && !user.owner) { const gm = new Map(); const g = gid => { gid = String(gid); if (!gm.has(gid)) gm.set(gid, groupDoc(gid)); return gm.get(gid); }; docs = docs.filter(d => seeGroup(user, g(scopeGid(c, d.id, d.data)))); }
+      if (lead) docs = leaderDocs(c, docs);
+      else if (SCOPED[c] && !user.owner) { const gm = new Map(); const g = gid => { gid = String(gid); if (!gm.has(gid)) gm.set(gid, groupDoc(gid)); return gm.get(gid); }; docs = docs.filter(d => seeGroup(user, g(scopeGid(c, d.id, d.data)))); }
       return send(res, 200, { docs });
     }
     if (parts[0] === 'doc') {
       const [, c, id] = parts; if (!idOk(c) || !idOk(id)) return send(res, 400, { error: 'Bad path.' });
       if (req.method === 'GET') {
-        if (!canRead(user, c)) return send(res, 403, { error: 'Not allowed.' });
+        const lead = !!user.sl && LEADER_READ.has(c); if (!canRead(user, c) && !lead) return send(res, 403, { error: 'Not allowed.' });
         const r = q.getDoc.get(c, id); if (!r) return send(res, 200, { exists: false });
         const dat = JSON.parse(r.data);
+        if (lead) { if (c === 'marks') dat.name = 'Learner'; if (c === 'groups') delete dat.tutorEmail; return send(res, 200, { exists: true, data: dat, version: r.version }); }
         if (SCOPED[c] && !user.owner && !seeGroup(user, groupDoc(scopeGid(c, id, dat)))) return send(res, 200, { exists: false });
         return send(res, 200, { exists: true, data: dat, version: r.version });
       }
@@ -582,7 +593,7 @@ const server = http.createServer(async (req, res) => {
     /* Owner tools */
     if (parts[0] === 'admin') {
       if (!user.owner) return send(res, 403, { error: 'Head of Department only.' });
-      if (parts[1] === 'users' && req.method === 'GET') return send(res, 200, { users: q.allUsers.all().map(u => ({ ...u, listed: u.is_owner ? true : isListed(u.email) })) });
+      if (parts[1] === 'users' && req.method === 'GET') return send(res, 200, { users: q.allUsers.all().map(u => ({ ...u, listed: u.is_owner ? true : (isListed(u.email) || isLeader(u.email)) })) });
       if (parts[1] === 'reset' && req.method === 'POST') {
         const b = await body(req), u = q.userByEmail.get(String(b.email || '').toLowerCase());
         if (!u) return send(res, 404, { error: 'No account with that email.' });
