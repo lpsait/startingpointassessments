@@ -38884,10 +38884,11 @@ function buildTutor(){
  const v=$('#bd-tutor');
  v.innerHTML=`<p><button class="btn alt" id="tlock">Lock</button> <button class="btn alt" id="tdemo">Try practice mode</button></p><div id="t-demo"></div>
  <details class="card"><summary><b>How to run an assessment</b></summary><ol><li>Choose the assessment and set up your group below: course area, group name, and leave the status on Open.</li><li>Open the group and choose Add class list to paste your learners.</li><li>Learners do the assessment on paper, in a Microsoft Form, or on a classroom device.</li><li>Enter the marks in the Quick marks grid, or import the Forms results and press Mark to check each learner.</li><li>Watch the sliding scale fill up. Your Head of Department sees it too.</li><li>Sit it again later (end of term, or second sitting) and repeat to show progress.</li></ol><p>Want to see it first? Choose Try practice mode. Nothing there is saved.</p></details>
- <h2>Assessments</h2>
+ <div class="row" role="tablist" aria-label="Tutor sections" style="margin:14px 0"><button class="btn" id="tt-groups" role="tab">My groups</button> <button class="btn alt" id="tt-assess" role="tab">Assessments</button> <button class="btn alt" id="tt-setup" role="tab">Set up a group</button></div>
+ <div id="tp-assess" class="tpanel"><h2>Assessments</h2>
  <div class="card"><p>The <b>Starting Point Assessment</b> is built in. You can also create your own, for example a quick fire test on one unit. Type in the questions and the answers, and it works with everything else: groups, marking, the grid, Forms, the sliding scale and reports.</p><div id="t-deflist"></div><p><button class="btn" id="dnew">Create a new assessment</button> <button class="btn" id="dgen">Create from a scheme of work</button></p></div>
- <div id="t-gen"></div><div id="t-defed"></div>
- <h2>Course and group set-up</h2>
+ <div id="t-gen"></div><div id="t-defed"></div></div>
+ <div id="tp-setup" class="tpanel"><h2>Course and group set-up</h2>
  <div class="card"><div class="row">
  <div><label for="gfd">Assessment</label><select id="gfd"><option value="">Starting Point Assessment (20 marks)</option></select></div>
  <div><label for="gfa">Course area</label><select id="gfa"><option value="">Choose…</option>${AREAS.map(a=>`<option value="${a.key}">${esc(a.name)}</option>`).join('')}</select></div>
@@ -38899,18 +38900,22 @@ function buildTutor(){
  <div><label for="gft">Tutor</label><select id="gft"></select></div>
  <div><label for="gfe">Learners expected</label><input id="gfe" type="number" min="0"></div>
  <div><label for="gfp">Assessment status</label><select id="gfp"><option value="start">Open: start of course</option><option value="end">Open: end of term</option><option value="closed">Closed</option></select></div></div>
- <p><button class="btn" id="gsave">Save group</button> <button class="btn alt" id="gnew">Clear form</button> <span id="gmode" class="key"></span></p></div>
- <div id="t-groups"></div><div id="t-group"></div><div id="t-tool"></div><div id="t-mark"></div>`;
+ <p><button class="btn" id="gsave">Save group</button> <button class="btn alt" id="gnew">Clear form</button> <span id="gmode" class="key"></span></p></div></div>
+ <div id="tp-groups" class="tpanel"><div id="t-groups"></div><div id="t-group"></div><div id="t-tool"></div><div id="t-mark"></div></div>`;
  $('#gfa').onchange=()=>{const a=area($('#gfa').value);if(a&&!$('#gfq').value)$('#gfq').value=a.qual};
  $('#gfd').onchange=phaseOpts;
  $('#dnew').onclick=()=>openEditor(null);$('#dgen').onclick=openGen;
- $('#tlock').onclick=lockAll;$('#tdemo').onclick=enterDemo;$('#gsave').onclick=saveGroup;$('#gnew').onclick=()=>fillForm(null);fillTutorSelect(null);fillDefSelect();wireEditor()}
+ $('#tlock').onclick=lockAll;$('#tdemo').onclick=enterDemo;$('#gsave').onclick=saveGroup;$('#gnew').onclick=()=>fillForm(null);fillTutorSelect(null);fillDefSelect();wireEditor();wireTpTabs()}
+function tpShow(t){S.tTab=t;['groups','assess','setup'].forEach(k=>{const p=$('#tp-'+k);if(p)p.style.display=k===t?'':'none';const b=$('#tt-'+k);if(b){b.className='btn'+(k===t?'':' alt');b.setAttribute('aria-selected',k===t?'true':'false')}})}
+function wireTpTabs(){['groups','assess','setup'].forEach(k=>{const b=$('#tt-'+k);if(b)b.onclick=()=>tpShow(k)});tpShow(S.tTab||'groups')}
 function phaseOpts(){const el=$('#gfp');if(!el)return;const d=$('#gfd').value,cust=!!d;const cur=el.value;
  el.innerHTML=`<option value="start">Open: ${cust?'first sitting':'start of course'}</option><option value="end">Open: ${cust?'second sitting':'end of term'}</option><option value="closed">Closed</option>`;el.value=cur||'start'}
 function fillDefSelect(){const el=$('#gfd');if(!el)return;const cur=el.value;
  el.innerHTML=`<option value="">Starting Point Assessment (20 marks)</option>`+Object.entries(S.defs).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||'')).map(([id,d])=>`<option value="${esc(id)}">${esc(d.name)} (${defAS(id,d).total} marks)</option>`).join('');
  el.value=cur&&(cur===''||S.defs[cur])?cur:'';phaseOpts()}
 function mine(gid){const g=S.groups[gid];return !!g&&(S.me.owner||(!!S.me.email&&g.tutorEmail===S.me.email))}
+function myAreas(){const s=new Set();myGroups().forEach(([i,g])=>{if(g.area)s.add(g.area)});return [...s]}
+function defArea(){const a=myAreas();return a.length===1?a[0]:''}
 function myGroups(){return Object.entries(S.groups).filter(([id])=>mine(id))}
 function tutorOptions(){const o=[];if(S.me.owner)o.push({email:S.me.email,name:'Head of Department'});S.access.concat(S.me.owner?(S.pds||[]):[]).forEach(x=>{if(x.email!==S.me.email&&!o.some(y=>y.email===x.email))o.push(x)});if(!S.me.owner)o.push({email:S.me.email,name:S.me.name||S.me.email});return o}
 function fillTutorSelect(sel){const el=$('#gft');if(!el)return;el.innerHTML=tutorOptions().map(x=>`<option value="${esc(x.email)}">${esc(x.name||x.email)}${x.email?' ('+esc(x.email)+')':''}</option>`).join('');el.value=sel||S.me.email;el.disabled=!S.me.owner}
@@ -38934,16 +38939,17 @@ async function saveGroup(){
    const have=new Set(recs(id).map(r=>String(r.name||'').trim().toLowerCase()));
    for(const r of recs(srcId)){const nm=String(r.name||'').trim();if(!nm||have.has(nm.toLowerCase()))continue;have.add(nm.toLowerCase());const mid=rid('m_');await S.db.doc('marks/'+mid).set({name:nm,groupId:id,area:d.area});S.marks[mid]={name:nm,groupId:id,area:d.area};copied++}
    S.gf.cloneFrom=null}
+  tpShow('groups');
   toast(copied?'Group saved. '+copied+' learners copied from the class list.':'Group saved.');S.gf.id=id;S.tGroup=id;$('#gmode').textContent='Editing: '+d.name}catch(e){toast('Could not save: '+(e&&e.message||'try again'))}}
 const stLab=(g,as)=>g.phase==='start'?'Open: '+(as&&!as.legacy?'first sitting':'start'):g.phase==='end'?'Open: '+(as&&!as.legacy?'second sitting':'end of term'):'Closed';
 function renderTutor(){
  paintDemo();fillDefSelect();renderDefs();
  const gs=myGroups().sort((a,b)=>(a[1].cls||a[1].name||'').localeCompare(b[1].cls||b[1].name||'')||(a[1].name||'').localeCompare(b[1].name||''));const cn={},seen={};gs.forEach(([i,g])=>{if(g.cls)cn[g.cls]=(cn[g.cls]||0)+1});
- $('#t-groups').innerHTML=`<h2>Your groups</h2>`+(gs.length?`<table><tr><th>Group</th><th>Assessment</th><th>Area</th><th>Tutor</th><th>Status</th><th>Marked</th><th></th></tr>${gs.map(([id,g])=>{const as=asFor(g),rs=recs(id),mk=rs.filter(r=>tally(r.m&&r.m.start,as)!=null).length;const hd=g.cls&&!seen[g.cls]?(seen[g.cls]=1,`<tr class="clsrow"><td colspan="7"><b>Class: ${esc(g.cls)}</b> <span class="key">${cn[g.cls]} assessment${cn[g.cls]>1?'s':''}</span></td></tr>`):'';return hd+`<tr class="${S.tGroup===id?'sel':''}"><td>${esc(g.name)}</td><td>${esc(as?as.name:'')}</td><td>${esc((area(g.area)||{}).name)}</td><td>${esc(g.tutor)}</td><td>${stLab(g,as)}</td><td>${mk} of ${g.expected||'?'}</td><td><button class="btn alt" data-v="${id}">Open</button> <button class="btn alt" data-e="${id}">Edit</button> <button class="btn alt" data-ca="${id}">Add assessment</button> <button class="btn alt" data-d="${id}">Delete</button></td></tr>`}).join('')}</table>`:`<div class="callout">No groups yet. Add your first group above.</div>`);
+ $('#t-groups').innerHTML=`<h2>Your groups</h2>`+(gs.length?`<table><tr><th>Group</th><th>Assessment</th><th>Area</th><th>Tutor</th><th>Status</th><th>Marked</th><th></th></tr>${gs.map(([id,g])=>{const as=asFor(g),rs=recs(id),mk=rs.filter(r=>tally(r.m&&r.m.start,as)!=null).length;const hd=g.cls&&!seen[g.cls]?(seen[g.cls]=1,`<tr class="clsrow"><td colspan="7"><b>Class: ${esc(g.cls)}</b> <span class="key">${cn[g.cls]} assessment${cn[g.cls]>1?'s':''}</span></td></tr>`):'';return hd+`<tr class="${S.tGroup===id?'sel':''}"><td>${esc(g.name)}</td><td>${esc(as?as.name:'')}</td><td>${esc((area(g.area)||{}).name)}</td><td>${esc(g.tutor)}</td><td>${stLab(g,as)}</td><td>${mk} of ${g.expected||'?'}</td><td><button class="btn alt" data-v="${id}">Open</button> <button class="btn alt" data-e="${id}">Edit</button> <button class="btn alt" data-ca="${id}">Add assessment</button> <button class="btn alt" data-d="${id}">Delete</button></td></tr>`}).join('')}</table>`:`<div class="callout">No groups yet. Press <b>Set up a group</b> above to add your first.</div>`);
  $$('#t-groups [data-v]').forEach(b=>b.onclick=()=>{S.tGroup=b.dataset.v;S.mk=null;renderTutor();$('#t-group').scrollIntoView()});
  $$('#t-groups [data-d]').forEach(b=>b.onclick=()=>{if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Sure? Deletes the group and all its results';setTimeout(()=>{if(b.isConnected){b.dataset.arm='';b.textContent='Delete'}},4000);return}b.disabled=true;deleteGroup(b.dataset.d)});
- $$('#t-groups [data-e]').forEach(b=>b.onclick=()=>{fillForm(b.dataset.e);window.scrollTo(0,0)});
- $$('#t-groups [data-ca]').forEach(b=>b.onclick=()=>{const src=S.groups[b.dataset.ca];if(!src)return;fillForm(null);S.gf.cloneFrom=b.dataset.ca;const cl=src.cls||src.name||'';$('#gfa').value=src.area||'';$('#gfn').value=src.name||'';$('#gfcl').value=cl;$('#gfq').value=src.qual||'';$('#gfc').value=src.campus||'Broadstairs';$('#gfy').value=src.year||'2026/27';fillTutorSelect(src.tutorEmail);$('#gfe').value=src.expected!=null?src.expected:'';$('#gfp').value='start';$('#gfd').value='';phaseOpts();$('#gmode').textContent='New assessment for class: '+cl+'. Choose the assessment above, then Save group. The class list is copied across.';window.scrollTo(0,0);toast('Choose the assessment for this class, then press Save group.')});
+ $$('#t-groups [data-e]').forEach(b=>b.onclick=()=>{tpShow('setup');fillForm(b.dataset.e);window.scrollTo(0,0)});
+ $$('#t-groups [data-ca]').forEach(b=>b.onclick=()=>{const src=S.groups[b.dataset.ca];if(!src)return;tpShow('setup');fillForm(null);S.gf.cloneFrom=b.dataset.ca;const cl=src.cls||src.name||'';$('#gfa').value=src.area||'';$('#gfn').value=src.name||'';$('#gfcl').value=cl;$('#gfq').value=src.qual||'';$('#gfc').value=src.campus||'Broadstairs';$('#gfy').value=src.year||'2026/27';fillTutorSelect(src.tutorEmail);$('#gfe').value=src.expected!=null?src.expected:'';$('#gfp').value='start';$('#gfd').value='';phaseOpts();$('#gmode').textContent='New assessment for class: '+cl+'. Choose the assessment above, then Save group. The class list is copied across.';window.scrollTo(0,0);toast('Choose the assessment for this class, then press Save group.')});
  const gid=S.tGroup;if(!gid||!mine(gid)){$('#t-group').innerHTML='';$('#t-mark').innerHTML='';S.tool=null;renderTool();return}
  const g=S.groups[gid],as=asFor(g),ph=S.tPhase,rs=recs(gid),T=as.total;
  const sc=scoresFor([gid],ph);
@@ -39000,9 +39006,12 @@ function renderDefs(){
  const box=$('#t-deflist');if(!box)return;
  if(S.demo){box.innerHTML='<div class="callout">Not available in practice mode. Leave practice mode to build an assessment.</div>';$('#dnew').disabled=true;$('#t-defed').innerHTML='';return}
  $('#dnew').disabled=false;
- const ds=Object.entries(S.defs).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||''));
- box.innerHTML=ds.length?`<table><tr><th>Assessment</th><th>Parts</th><th>Marks</th><th>Made by</th><th>Groups</th><th></th></tr>${ds.map(([id,d])=>{const as=defAS(id,d),u=defUse(id),ok=canEditDef(d);
-  return `<tr><td><b>${esc(d.name)}</b>${d.status==='draft'?' <span class="key">(draft, not approved yet)</span>':''}${d.desc?`<div class="key">${esc(d.desc)}</div>`:''}</td><td>${as.parts.length}</td><td>${as.total}</td><td>${esc(d.byName||d.byEmail||'')}</td><td>${u}</td><td>${ok?`<button class="btn alt sm" data-de="${esc(id)}">Edit</button> `:''}<button class="btn alt sm" data-dc="${esc(id)}">Copy</button> <button class="btn alt sm" data-dp="${esc(id)}">Paper</button> <button class="btn alt sm" data-dk="${esc(id)}">Answer key</button>${ok&&!u?` <button class="btn alt sm" data-dd="${esc(id)}">Delete</button>`:''}</td></tr>`}).join('')}</table>`:'<p class="key">No assessments of your own yet.</p>';
+ const all=Object.entries(S.defs).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||''));const my=myAreas();const f=S.dFilter||(my.length&&!S.me.owner?'myareas':'all');
+ const ds=all.filter(([id,d])=>f==='all'||(f==='me'&&d.byEmail===S.me.email)||(f==='myareas'&&(!d.area||my.includes(d.area)||d.byEmail===S.me.email))||(f.indexOf('area:')===0&&(!d.area||d.area===f.slice(5))));
+ const bar=`<p><label for="dfa"><b>Show</b></label> <select id="dfa">${my.length?`<option value="myareas"${f==='myareas'?' selected':''}>My department</option>`:''}<option value="all"${f==='all'?' selected':''}>All areas</option><option value="me"${f==='me'?' selected':''}>Made by me</option>${AREAS.map(a=>`<option value="area:${a.key}"${f==='area:'+a.key?' selected':''}>${esc(a.name)}</option>`).join('')}</select> <span class="key">${ds.length} of ${all.length} assessments. Assessments with no area show in every view.</span></p>`;
+ box.innerHTML=bar+(ds.length?`<table><tr><th>Assessment</th><th>Area</th><th>Parts</th><th>Marks</th><th>Made by</th><th>Groups</th><th></th></tr>${ds.map(([id,d])=>{const as=defAS(id,d),u=defUse(id),ok=canEditDef(d);
+  return `<tr><td><b>${esc(d.name)}</b>${d.status==='draft'?' <span class="key">(draft, not approved yet)</span>':''}${d.desc?`<div class="key">${esc(d.desc)}</div>`:''}</td><td>${d.area?esc((area(d.area)||{}).name||d.area):'<span class="key">Any</span>'}</td><td>${as.parts.length}</td><td>${as.total}</td><td>${esc(d.byName||d.byEmail||'')}</td><td>${u}</td><td>${ok?`<button class="btn alt sm" data-de="${esc(id)}">Edit</button> `:''}<button class="btn alt sm" data-dc="${esc(id)}">Copy</button> <button class="btn alt sm" data-dp="${esc(id)}">Paper</button> <button class="btn alt sm" data-dk="${esc(id)}">Answer key</button>${ok&&!u?` <button class="btn alt sm" data-dd="${esc(id)}">Delete</button>`:''}</td></tr>`}).join('')}</table>`:'<p class="key">No assessments in this view. Choose All areas to see more.</p>');
+ const dfa=box.querySelector('#dfa');if(dfa)dfa.onchange=()=>{S.dFilter=dfa.value;renderDefs()};
  $$('[data-de]',box).forEach(b=>b.onclick=()=>openEditor(b.dataset.de));
  $$('[data-dc]',box).forEach(b=>b.onclick=()=>openEditor(null,b.dataset.dc));
  $$('[data-dp]',box).forEach(b=>b.onclick=()=>dlPaper(defAS(b.dataset.dp,S.defs[b.dataset.dp]),null,false));
@@ -39061,13 +39070,13 @@ function wireSit(gid,ph){
  if(c)c.onclick=async()=>{c.disabled=true;try{await apiPost('sitting/close',{gid});S.sits[gid]=Object.assign({},S.sits[gid],{open:false});renderTutor()}catch(e){toast(e.message);c.disabled=false}}}
 
 const newQ=ty=>({t:'',ty:ty||'sa',optsText:'',kl:'a',ans:'',n:'',tol:'0.5'});
-const toDraft=d=>({name:d.name||'',desc:d.desc||'',gen:d.gen||null,approved:d.status!=='draft',parts:(d.parts||[]).map(p=>({c:p.c||'',l:p.l||'',note:p.note||'',qs:(p.qs||[]).map(q=>({t:q.t||'',ty:q.ty||'sa',optsText:(q.opts||[]).join('\n'),kl:q.kl||'a',ans:q.ans||'',n:q.n==null?'':String(q.n),tol:q.tol==null?'0.5':String(q.tol),link:q.link||'',flag:!!q.flag}))}))});
+const toDraft=d=>({name:d.name||'',desc:d.desc||'',area:(d.area!==undefined?d.area:defArea()),gen:d.gen||null,approved:d.status!=='draft',parts:(d.parts||[]).map(p=>({c:p.c||'',l:p.l||'',note:p.note||'',qs:(p.qs||[]).map(q=>({t:q.t||'',ty:q.ty||'sa',optsText:(q.opts||[]).join('\n'),kl:q.kl||'a',ans:q.ans||'',n:q.n==null?'':String(q.n),tol:q.tol==null?'0.5':String(q.tol),link:q.link||'',flag:!!q.flag}))}))});
 function openEditor(id,copyOf){
  if(S.demo)return;
  if(id){const d=S.defs[id];if(!d||!canEditDef(d)){toast('Only the person who made it, or the Head of Department, can edit this. Use Copy to make your own version.');return}
   S.ed={id,locked:defUse(id)>0,orig:toDraft(d),d:toDraft(d)}}
  else if(copyOf&&S.defs[copyOf]){const dr=toDraft(S.defs[copyOf]);dr.name=dr.name+' (copy)';S.ed={id:null,locked:false,d:dr}}
- else S.ed={id:null,locked:false,d:{name:'',desc:'',parts:[{l:'',note:'',qs:[newQ('mc'),newQ('sa')]}]}};
+ else S.ed={id:null,locked:false,d:{name:'',desc:'',area:defArea(),parts:[{l:'',note:'',qs:[newQ('mc'),newQ('sa')]}]}};
  renderEditor();const b=$('#t-defed');if(b)b.scrollIntoView()}
 function renderEditor(){
  const box=$('#t-defed');if(!box)return;const E=S.ed;if(!E){box.innerHTML='';return}
@@ -39084,6 +39093,7 @@ function renderEditor(){
  box.innerHTML=`<div class="card"><h3>${E.id?'Edit assessment':'New assessment'}</h3>
  ${L?'<div class="callout warn">Groups are already using this assessment, so you can fix wording, answers and options, but you cannot add, remove or reorder questions or parts, change a question type, or change the number of options. Use Copy to make a new version instead.</div>':'<div class="callout">Add your parts and questions. Every question is worth 1 mark. You can add a part for each topic or unit.</div>'}
  <div class="row"><div><label for="edn">Assessment name</label><input id="edn" data-top="name" value="${esc(d.name)}" placeholder="e.g. Quick Fire: Engine systems"></div><div><label for="edd">Short description (optional)</label><input id="edd" data-top="desc" value="${esc(d.desc)}" placeholder="e.g. IMI LV02.1 and LV02.2"></div></div>
+ <div class="row"><div><label for="eda">Course area</label><select id="eda" data-top="area"><option value="">Any area</option>${AREAS.map(a=>`<option value="${a.key}"${d.area===a.key?' selected':''}>${esc(a.name)}</option>`).join('')}</select></div></div>
  <p class="key"><b>${total}</b> question${total===1?'':'s'}, <b>${total}</b> mark${total===1?'':'s'} in all.</p>${d.gen?`<div class="callout warn"><b>Draft made by AI from ${esc(d.gen.file)}.</b>${d.gen.period?` Period: ${esc(d.gen.period)}.`:''}${d.gen.covers?` Covers: ${esc(d.gen.covers)}.`:''}${d.gen.notes?`<br><b>Check this:</b> ${esc(d.gen.notes)}<br>`:''}${(()=>{const n=d.parts.reduce((m,p)=>m+p.qs.filter(q=>q.flag).length,0);return d.gen.checked===false?'<br><b>The automatic answer double-check did not run this time, so check every answer yourself.</b><br>':n?`<br><b>Answer double-check:</b> ${n} question${n===1?'':'s'} marked CHECK THIS ONE below. A second AI check picked a different answer. Sort these before you approve.<br>`:'<br>Answer double-check: a second AI check agreed with every answer. You still need to read them.<br>'})()} Read every question and check the answer is right. Edit anything that is wrong. Learners cannot sit it until you tick the approval box at the bottom and save.</div>`:''}
  ${d.parts.map((p,pi)=>`<div class="card" data-pi="${pi}"><h3>Part ${p.c||LETTERS[pi]}</h3><div class="row"><div><label>Part title</label><input data-pf="l" value="${esc(p.l)}" placeholder="e.g. Lubrication"></div><div><label>Instructions for learners (optional)</label><input data-pf="note" value="${esc(p.note)}" placeholder="e.g. A calculator is allowed."></div></div>
   ${p.qs.map((q,qi)=>qh(p,pi,q,qi)).join('')}
@@ -39116,7 +39126,7 @@ function wireEditor(){
   else if(a==='prm'){if(ps.length>1)ps.splice(t.pi,1)}
   else if(a==='pup')mv(ps,t.pi,-1);else if(a==='pdn')mv(ps,t.pi,1);
   renderEditor()})}
-function draftToDef(E){const d=E.d,out={name:d.name.trim(),desc:d.desc.trim(),parts:[]};if(d.gen){out.gen=d.gen;out.status=d.approved?'approved':'draft';if(d.approved){out.approvedBy=S.me.email;out.approvedAt=Date.now()}}
+function draftToDef(E){const d=E.d,out={name:d.name.trim(),desc:d.desc.trim(),parts:[]};if(d.area)out.area=d.area;if(d.gen){out.gen=d.gen;out.status=d.approved?'approved':'draft';if(d.approved){out.approvedBy=S.me.email;out.approvedAt=Date.now()}}
  if(!out.name)return{err:'Give the assessment a name.'};
  if(d.gen&&d.approved){const n=d.parts.reduce((m,p)=>m+p.qs.filter(q=>q.flag).length,0);if(n)return{err:n+' question'+(n===1?' is':'s are')+' still marked CHECK THIS ONE. Check each answer and press the button on it, or untick the approval box to save as a draft.'}}
  if(!d.parts.length)return{err:'Add at least one part.'};
@@ -39213,6 +39223,7 @@ function accessHtml(){
  return termsHtml()+`<h2>Tutor access</h2><div class="callout"><b>Only the people listed here see the Tutor section</b>, and only for groups assigned to them. Each person then creates their own account on the sign-in page using this same email.</div>
  <table><tr><th>Name</th><th>Email</th><th></th></tr>${S.access.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${esc(t.email)}</td><td><button class="btn alt" data-rm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3">No tutors added yet.</td></tr>'}</table>
  <div class="row"><div><label for="an">Name</label><input id="an"></div><div><label for="ae">Email address</label><input id="ae" type="email"></div><div style="align-self:end"><button class="btn" id="aadd">Add tutor</button></div></div>
+ <details style="margin:10px 0"><summary><b>Add many tutors at once</b></summary><p>Paste a list, one person per line. Each line can be an email on its own, or a name and an email, for example <b>Jo Bloggs, jo.bloggs@college.ac.uk</b>. A list copied from Outlook works too. Emails already on the list are skipped.</p><textarea id="abulk" rows="8" style="width:100%" aria-label="List of tutors to add"></textarea><p><button class="btn" id="abulkgo">Add all of these tutors</button></p></details>
  <h2>Programme Directors</h2><div class="callout"><b>A Programme Director sees every group in the areas ticked here</b>, with marks and results, and nothing else. They cannot change anything in another tutor's group. They create an account on the sign-in page with this same email. You can change the areas or remove them at any time and it takes effect at once.</div>`
          +`<table><tr><th>Name</th><th>Email</th><th>Areas</th><th></th></tr>${(S.pds||[]).map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td>${(p.areas||[]).map(k=>esc((area(k)||{}).name||k)).join(', ')||'none'}</td><td><button class="btn alt" data-prm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4">No Programme Directors added yet.</td></tr>'}</table>
  <div class="row"><div><label for="pn">Name</label><input id="pn"></div><div><label for="pe">Email address</label><input id="pe" type="email"></div></div>
@@ -39233,6 +39244,13 @@ function wireAccess(){
  $$('#bd-hod [data-srm]').forEach(b=>b.onclick=()=>saveSls((S.sls||[]).filter((_,i)=>i!==+b.dataset.srm)));
  $('#padd').onclick=()=>{const n=$('#pn').value.trim(),e=$('#pe').value.trim().toLowerCase(),ar=$$('#bd-hod [data-pa]').filter(c=>c.checked).map(c=>c.dataset.pa);if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(!ar.length){toast('Tick at least one area.');return}if((S.pds||[]).some(p=>p.email===e)){toast('That email is already on the list.');return}savePds((S.pds||[]).concat([{name:n,email:e,areas:ar}]))};
  $$('#bd-hod [data-prm]').forEach(b=>b.onclick=()=>savePds((S.pds||[]).filter((_,i)=>i!==+b.dataset.prm)));
+ $('#abulkgo').onclick=()=>{const raw=$('#abulk').value||'';const have=new Set(S.access.map(t=>t.email));const add=[];let skipped=0,bad=0;
+  raw.split(/[\n\r;]+/).forEach(line=>{line=line.trim();if(!line)return;const m=line.match(/[^\s<>,;"']+@[^\s<>,;"']+\.[^\s<>,;"']+/);if(!m){bad++;return}const e=m[0].toLowerCase();if(have.has(e)){skipped++;return}
+   let n=line.replace(m[0],'').replace(/[<>"',;()]/g,' ').replace(/\s+/g,' ').trim();
+   if(!n)n=e.split('@')[0].split(/[._-]+/).filter(Boolean).map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
+   have.add(e);add.push({name:n,email:e})});
+  if(!add.length){toast(skipped?'Nobody new to add: those emails are already on the list.':'No email addresses found. Paste one person per line.');return}
+  saveAccess(S.access.concat(add)).then(()=>{if(add.every(a=>S.access.some(t=>t.email===a.email)))toast('Added '+add.length+' tutor'+(add.length>1?'s':'')+(skipped?'. '+skipped+' already on the list.':'.')+(bad?' '+bad+' line'+(bad>1?'s':'')+' had no email and were skipped.':''))})};
  $('#aadd').onclick=()=>{const n=$('#an').value.trim(),e=$('#ae').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(S.access.some(t=>t.email===e)){toast('That email is already on the list.');return}saveAccess(S.access.concat([{name:n,email:e}]))};
  $$('#bd-hod [data-rm]').forEach(b=>b.onclick=()=>saveAccess(S.access.filter((_,i)=>i!==+b.dataset.rm)));
  $$('#bd-hod [data-pw]').forEach(b=>b.onclick=async()=>{const l=b.dataset.pw,inp=$('#pw_'+l),p=inp.value;if(p.length<LV[l].min){toast('Use at least '+LV[l].min+' characters.');return}try{await savePw(l,p);toast(LV[l].name+' saved.');renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}})}
