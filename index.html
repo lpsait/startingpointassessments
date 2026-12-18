@@ -38663,7 +38663,7 @@ function collRef(c){
   (subs[c]=subs[c]||[]).push(load);startEvents();load();
   return()=>{subs[c]=(subs[c]||[]).filter(f=>f!==load)}}}}
 let me=null;
-const user={id:async()=>me.id,me:async()=>({email:me.email,name:me.name,pd:me.pd||null,sl:!!me.sl}),canEdit:async()=>!!me.edit,isOwner:async()=>!!me.owner,can:async()=>true};
+const user={id:async()=>me.id,me:async()=>({email:me.email,name:me.name,pd:me.pd||null,areas:me.areas||null,sl:!!me.sl}),canEdit:async()=>!!me.edit,isOwner:async()=>!!me.owner,can:async()=>true};
 const dl={save:async({filename,data})=>{
  const b=data instanceof Blob?data:new Blob([data]);const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}};
 const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -38914,7 +38914,7 @@ function fillDefSelect(){const el=$('#gfd');if(!el)return;const cur=el.value;
  el.innerHTML=`<option value="">Starting Point Assessment (20 marks)</option>`+Object.entries(S.defs).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||'')).map(([id,d])=>`<option value="${esc(id)}">${esc(d.name)} (${defAS(id,d).total} marks)</option>`).join('');
  el.value=cur&&(cur===''||S.defs[cur])?cur:'';phaseOpts()}
 function mine(gid){const g=S.groups[gid];return !!g&&(S.me.owner||(!!S.me.email&&g.tutorEmail===S.me.email))}
-function myAreas(){const s=new Set();myGroups().forEach(([i,g])=>{if(g.area)s.add(g.area)});return [...s]}
+function myAreas(){const s=new Set(S.me&&S.me.areas&&!S.me.owner?S.me.areas:[]);myGroups().forEach(([i,g])=>{if(g.area)s.add(g.area)});return [...s]}
 function defArea(){const a=myAreas();return a.length===1?a[0]:''}
 function myGroups(){return Object.entries(S.groups).filter(([id])=>mine(id))}
 function tutorOptions(){const o=[];if(S.me.owner)o.push({email:S.me.email,name:'Head of Department'});S.access.concat(S.me.owner?(S.pds||[]):[]).forEach(x=>{if(x.email!==S.me.email&&!o.some(y=>y.email===x.email))o.push(x)});if(!S.me.owner)o.push({email:S.me.email,name:S.me.name||S.me.email});return o}
@@ -39221,8 +39221,9 @@ function wireTerms(){
 
 function accessHtml(){
  return termsHtml()+`<h2>Tutor access</h2><div class="callout"><b>Only the people listed here see the Tutor section</b>, and only for groups assigned to them. Each person then creates their own account on the sign-in page using this same email.</div>
- <table><tr><th>Name</th><th>Email</th><th></th></tr>${S.access.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${esc(t.email)}</td><td><button class="btn alt" data-rm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3">No tutors added yet.</td></tr>'}</table>
+ <table><tr><th>Name</th><th>Email</th><th>Departments</th><th></th></tr>${S.access.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${esc(t.email)}</td><td>${(t.areas||[]).map(k=>esc((area(k)||{}).name||k)).join(', ')||'<span class="key">None set</span>'}</td><td><button class="btn alt" data-ta="${i}">Change departments</button> <button class="btn alt" data-rm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4">No tutors added yet.</td></tr>'}</table>
  <div class="row"><div><label for="an">Name</label><input id="an"></div><div><label for="ae">Email address</label><input id="ae" type="email"></div><div style="align-self:end"><button class="btn" id="aadd">Add tutor</button></div></div>
+ <fieldset style="border:2px solid #111;margin:8px 0;padding:8px"><legend>Departments for the tutor you add (tick any that apply)</legend>${AREAS.map(a=>`<label class="opt" style="display:inline-block;margin-right:14px"><input type="checkbox" data-ta2="${esc(a.key)}"> ${esc(a.name)}</label>`).join('')}<div class="key">This also applies to everyone you add with Add many tutors at once. Tutors then see their department's assessments straight away.</div></fieldset>
  <details style="margin:10px 0"><summary><b>Add many tutors at once</b></summary><p>Paste a list, one person per line. Each line can be an email on its own, or a name and an email, for example <b>Jo Bloggs, jo.bloggs@college.ac.uk</b>. A list copied from Outlook works too. Emails already on the list are skipped.</p><textarea id="abulk" rows="8" style="width:100%" aria-label="List of tutors to add"></textarea><p><button class="btn" id="abulkgo">Add all of these tutors</button></p></details>
  <h2>Programme Directors</h2><div class="callout"><b>A Programme Director sees every group in the areas ticked here</b>, with marks and results, and nothing else. They cannot change anything in another tutor's group. They create an account on the sign-in page with this same email. You can change the areas or remove them at any time and it takes effect at once.</div>`
          +`<table><tr><th>Name</th><th>Email</th><th>Areas</th><th></th></tr>${(S.pds||[]).map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td>${(p.areas||[]).map(k=>esc((area(k)||{}).name||k)).join(', ')||'none'}</td><td><button class="btn alt" data-prm="${i}">Remove</button></td></tr>`).join('')||'<tr><td colspan="4">No Programme Directors added yet.</td></tr>'}</table>
@@ -39238,7 +39239,9 @@ function accessHtml(){
 async function saveAccess(list){try{await S.db.doc('access/tutors').set({list});S.access=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
 async function saveSls(list){try{await S.db.doc('access/sls').set({list});S.sls=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
 async function savePds(list){try{await S.db.doc('access/pds').set({list});S.pds=list;renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}}
+function tickedAreas(){const ar=$$('#bd-hod [data-ta2]').filter(c=>c.checked).map(c=>c.dataset.ta2);return ar.length?{areas:ar}:{}}
 function wireAccess(){
+ $$('#bd-hod [data-ta]').forEach(b=>b.onclick=()=>{const i=+b.dataset.ta,t=S.access[i],td=b.closest('tr').children[2];td.innerHTML=AREAS.map(a=>`<label class="opt" style="display:block"><input type="checkbox" data-tk="${esc(a.key)}"${(t.areas||[]).includes(a.key)?' checked':''}> ${esc(a.name)}</label>`).join('')+`<button class="btn sm" data-tsv="${i}">Save departments</button>`;td.querySelector('[data-tsv]').onclick=()=>{const ar=$$('[data-tk]',td).filter(c=>c.checked).map(c=>c.dataset.tk);const l=S.access.slice();l[i]=Object.assign({},t,{areas:ar});saveAccess(l)}});
  wireTerms();$('#hlock').onclick=lockAll;
  $('#sadd').onclick=()=>{const n=$('#sn').value.trim(),e=$('#se').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if((S.sls||[]).some(p=>p.email===e)){toast('That email is already on the list.');return}saveSls((S.sls||[]).concat([{name:n,email:e}]))};
  $$('#bd-hod [data-srm]').forEach(b=>b.onclick=()=>saveSls((S.sls||[]).filter((_,i)=>i!==+b.dataset.srm)));
@@ -39248,10 +39251,10 @@ function wireAccess(){
   raw.split(/[\n\r;]+/).forEach(line=>{line=line.trim();if(!line)return;const m=line.match(/[^\s<>,;"']+@[^\s<>,;"']+\.[^\s<>,;"']+/);if(!m){bad++;return}const e=m[0].toLowerCase();if(have.has(e)){skipped++;return}
    let n=line.replace(m[0],'').replace(/[<>"',;()]/g,' ').replace(/\s+/g,' ').trim();
    if(!n)n=e.split('@')[0].split(/[._-]+/).filter(Boolean).map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
-   have.add(e);add.push({name:n,email:e})});
+   have.add(e);add.push(Object.assign({name:n,email:e},tickedAreas()))});
   if(!add.length){toast(skipped?'Nobody new to add: those emails are already on the list.':'No email addresses found. Paste one person per line.');return}
   saveAccess(S.access.concat(add)).then(()=>{if(add.every(a=>S.access.some(t=>t.email===a.email)))toast('Added '+add.length+' tutor'+(add.length>1?'s':'')+(skipped?'. '+skipped+' already on the list.':'.')+(bad?' '+bad+' line'+(bad>1?'s':'')+' had no email and were skipped.':''))})};
- $('#aadd').onclick=()=>{const n=$('#an').value.trim(),e=$('#ae').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(S.access.some(t=>t.email===e)){toast('That email is already on the list.');return}saveAccess(S.access.concat([{name:n,email:e}]))};
+ $('#aadd').onclick=()=>{const n=$('#an').value.trim(),e=$('#ae').value.trim().toLowerCase();if(!n||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast('Enter a name and a valid email address.');return}if(S.access.some(t=>t.email===e)){toast('That email is already on the list.');return}saveAccess(S.access.concat([Object.assign({name:n,email:e},tickedAreas())]))};
  $$('#bd-hod [data-rm]').forEach(b=>b.onclick=()=>saveAccess(S.access.filter((_,i)=>i!==+b.dataset.rm)));
  $$('#bd-hod [data-pw]').forEach(b=>b.onclick=async()=>{const l=b.dataset.pw,inp=$('#pw_'+l),p=inp.value;if(p.length<LV[l].min){toast('Use at least '+LV[l].min+' characters.');return}try{await savePw(l,p);toast(LV[l].name+' saved.');renderHod()}catch(e){toast('Could not save: '+(e&&e.message||''))}})}
 function twoScalesPh(id,ph){return ph==='start'?scale('Start of course',scoresFor([id],'start'))+(scoresFor([id],'end').length?`<p class="delta">End of term results are in. Switch to End of term to see them.</p>`:''):twoScales([id],'Group')}
@@ -39651,7 +39654,7 @@ async function boot(){
  try{S.db=await claude.use('db');S.user=await claude.use('user');S.dl=await claude.use('downloads')}catch(e){}
  clearTimeout(t);
  if(!S.db){main.innerHTML='<div class="callout warn">This page needs you to be signed in with access to it. Ask your tutor to share it with you.</div>';return}
- if(S.user){try{S.me.id=await S.user.id();try{const m=await S.user.me();S.me.email=String((m&&m.email)||'').toLowerCase();S.me.name=(m&&m.name)||'';S.me.pd=Array.isArray(m&&m.pd)&&!S.me.owner?m.pd:null;S.me.sl=!!(m&&m.sl)&&!S.me.owner&&!S.me.pd;if(S.me.sl)S.me.pd=AREAS.map(a=>a.key)}catch(e){}
+ if(S.user){try{S.me.id=await S.user.id();try{const m=await S.user.me();S.me.email=String((m&&m.email)||'').toLowerCase();S.me.name=(m&&m.name)||'';S.me.pd=Array.isArray(m&&m.pd)&&!S.me.owner?m.pd:null;S.me.areas=Array.isArray(m&&m.areas)&&!S.me.owner?m.areas:null;S.me.sl=!!(m&&m.sl)&&!S.me.owner&&!S.me.pd;if(S.me.sl)S.me.pd=AREAS.map(a=>a.key)}catch(e){}
   const edit=!!(await S.user.canEdit());S.me.owner=!!(await S.user.isOwner());const w=await S.user.can('data.write');S.me.canWrite=w!==false;
   if(edit){try{const a=await S.db.doc('access/tutors').get();S.access=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/terms').get();S.terms=a.exists?(a.data().list||[]):[]}catch(e){}try{const a=await S.db.doc('access/pds').get();S.pds=a.exists?(a.data().list||[]):[]}catch(e){S.pds=[]}try{const a=await S.db.doc('access/sls').get();S.sls=a.exists?(a.data().list||[]):[]}catch(e){S.sls=[]}S.me.staff=S.me.owner||!!S.me.pd||(!!S.me.email&&S.access.some(x=>x.email===S.me.email))}}catch(e){}}
  const sec=n=>`<section id="v-${n}"${n==='learner'?'':' class="hide"'}>${n==='learner'?learnerIntro():''}<div id="lk-${n}"></div><div id="bd-${n}" class="hide"></div></section>`;

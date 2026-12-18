@@ -75,6 +75,8 @@ function pdList() { const r = q.getDoc.get('access', 'pds'); if (!r) return []; 
 const pdAreasOf = email => { const x = pdList().find(p => String(p.email || '').toLowerCase() === email); return x ? (Array.isArray(x.areas) ? x.areas.map(String) : []) : null; };
 /* Senior Leaders (access/sls): read-only view of the whole department, with learner names hidden. Not staff: no tutor tools. */
 function slList() { const r = q.getDoc.get('access', 'sls'); if (!r) return []; try { return JSON.parse(r.data).list || []; } catch (e) { return []; } }
+/* A tutor's departments, ticked by the Head of Department (access/tutors entry .areas). null when none have been set. */
+const tutorAreasOf = email => { const x = tutorList().find(t => String(t.email || '').toLowerCase() === email); return x && Array.isArray(x.areas) && x.areas.length ? x.areas.map(String) : null; };
 const isLeader = email => slList().some(x => String(x.email || '').toLowerCase() === email);
 const LEADER_READ = new Set(['groups', 'defs', 'marks']);
 function leaderDocs(c, docs) {
@@ -89,7 +91,7 @@ function userFrom(req) {
   const s = q.getSess.get(sha(t)); if (!s || s.expires < Date.now()) return null;
   const u = q.userById.get(s.user_id); if (!u) return null;
   const level = u.is_owner ? 3 : (isListed(u.email) ? 2 : 0);
-  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level, pd: u.is_owner ? null : pdAreasOf(u.email), sl: !u.is_owner && level < 2 && isLeader(u.email) };
+  return { id: u.id, email: u.email, name: u.name || '', owner: !!u.is_owner, level, pd: u.is_owner ? null : pdAreasOf(u.email), areas: u.is_owner ? null : tutorAreasOf(u.email), sl: !u.is_owner && level < 2 && isLeader(u.email) };
 }
 
 /* ---------- document rules (same as the Claude version) ---------- */
@@ -415,7 +417,7 @@ const server = http.createServer(async (req, res) => {
     const user = userFrom(req);
 
     if (parts[0] === 'session' && req.method === 'GET')
-      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2, pd: user.pd, sl: user.sl }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
+      return send(res, 200, { user: user && { id: user.id, email: user.email, name: user.name, owner: user.owner, edit: user.level >= 2, pd: user.pd, areas: user.areas, sl: user.sl }, setup: q.userCount.get().n === 0, ai: !!AI_KEY });
 
     if (parts[0] === 'setup' && req.method === 'POST') {
       const b = await body(req);
@@ -593,7 +595,7 @@ const server = http.createServer(async (req, res) => {
     /* Owner tools */
     if (parts[0] === 'admin') {
       if (!user.owner) return send(res, 403, { error: 'Head of Department only.' });
-      if (parts[1] === 'users' && req.method === 'GET') return send(res, 200, { users: q.allUsers.all().map(u => ({ ...u, listed: u.is_owner ? true : (isListed(u.email) || isLeader(u.email)) })) });
+      if (parts[1] === 'users' && req.method === 'GET') return send(res, 200, { users: q.allUsers.all().map(u => ({ ...u, listed: u.is_owner ? true : (isListed(u.email) || isLeader(u.email)), role: u.is_owner ? 'owner' : (tutorList().some(x => String(x.email || '').toLowerCase() === String(u.email).toLowerCase()) ? 'tutor' : (pdAreasOf(String(u.email).toLowerCase()) ? 'pd' : (isLeader(String(u.email).toLowerCase()) ? 'sl' : ''))) })) });
       if (parts[1] === 'reset' && req.method === 'POST') {
         const b = await body(req), u = q.userByEmail.get(String(b.email || '').toLowerCase());
         if (!u) return send(res, 404, { error: 'No account with that email.' });
